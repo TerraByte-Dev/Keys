@@ -27,6 +27,12 @@ from typing import Any
 from fastapi import Body, FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
 
+# Windows reads MIME types from the registry, which often maps .mjs to text/plain; browsers then refuse to
+# load module scripts (issue #1: verovio.mjs "Expected a JavaScript-or-Wasm module script"). Pin them.
+import mimetypes
+mimetypes.add_type("text/javascript", ".mjs")
+mimetypes.add_type("application/wasm", ".wasm")
+
 from . import config, engine as engine_mod, music, theory, timing
 from .backing import Backing
 from .engine import Engine, Preset, Zone
