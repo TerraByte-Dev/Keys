@@ -13,6 +13,7 @@
  */
 
 import { createKeyboard } from './keyboard.js';
+import { dockScale } from './dockscale.js';
 import { createRoll } from './roll.js';
 import { createGhost } from './ghost.js';
 import { createSongs } from './songs.js';
@@ -21,7 +22,7 @@ import { MAX_PAGES, fullWidth, pageBuilder, pageShell, pickPanels, savePages,
   validPages } from './pages.js';
 import { icon } from './icons.js';
 import { $, api, h, hms, noteName, paint as paintSlider, toast } from './ui.js';
-import { startTour, tourOpen } from './tour.js';
+import { tourOpen } from './tour.js';
 import { keyLabel } from './prefs.js';
 import { closeSettings, openSettings, settingsOpen } from './settings-overlay.js';
 import { initTitlebar } from './titlebar.js';
@@ -33,8 +34,11 @@ import toolsView from './views/tools.js';
 import statsView from './views/stats.js';
 import settingsView from './views/settings.js';
 import readView from './views/read.js';
+import homeView from './views/home.js';
+import { TAB_IDS, applyPaneDetail, hiddenInSimple, tabOf } from './tabs.js';
 
 const VIEWS = {
+  home: homeView,
   play: playView,
   practice: practiceView,
   layers: layersView,
@@ -49,7 +53,11 @@ const VIEWS = {
 /* Old hashes, so a bookmark or a stale tab lands somewhere sensible instead of
    silently falling through to Play with no nav item lit. Deletable once nobody has
    an old URL. */
-const ALIASES = { zones: 'layers', metronome: 'play', analytics: 'stats' };
+const ALIASES = {
+  zones: 'create', metronome: 'practice', analytics: 'progress',
+  // 0.16's tabs, which were views. Play and Practice kept their names.
+  layers: 'create', tools: 'learn', stats: 'progress', settings: 'setup', sound: 'setup',
+};
 
 /* ── shared context handed to every view ──────────────────────────────────── */
 export const ctx = {
@@ -100,7 +108,7 @@ let mounted = [];       // [{ id, view, root, ctx, layoutKey, panels }]
 let currentId = null;   // the route: a view id, or 'page/<id>' / 'page/<id>/edit'
 let routeSeq = 0;
 let pages = [];         // ui.pages, validated
-let lastRoute = 'play'; // where Cancel on a new page goes back to
+let lastRoute = 'home'; // where Cancel on a new page goes back to
 let lastZoneSig = null;
 
 /* ── keyboard + readout (global, always live) ─────────────────────────────── */
@@ -116,7 +124,8 @@ const els = {
 };
 
 ctx.kb = createKeyboard(dock, {
-  labels: 'c-only',
+  // Every key named: the dock is where you learn where the notes are.
+  labels: 'all',
   onKeyDown: (midi, velocity) => {
     // Clicking a key auditions it through the real engine, so what you hear is the
     // preset you actually have loaded, not a synthetic preview voice.
@@ -250,7 +259,7 @@ function noticeOutOfRange(on) {
   if (stray === null) return;
   strayNoticeAt = now;
   toast(`${noteName(stray)} is outside the ${inst.keys} keys you told Keys you have, `
-      + 'so it sounds but does not light up. Sound → Your keyboard → '
+      + 'so it sounds but does not light up. Setup → Your keyboard → '
       + '"Press my keys instead" sets it from your actual keyboard.', 'warn', 11000);
 }
 
@@ -323,6 +332,7 @@ function paintUpdateBadge(u) {
 
 function applyStatus(s) {
   ctx.status = s;
+  paintRailMetro(s);
   paintUpdateBadge(s.update);
   // Before the held set: setRange rebuilds the SVG and drops every layer with it, so
   // pushing held keys into the old drawing first would paint them and throw them away.
@@ -425,7 +435,7 @@ function connect() {
 const stage = $('#stage');
 
 async function route() {
-  const id = (location.hash.replace('#', '') || 'play');
+  const id = (location.hash.replace('#', '') || startRoute());
   if (ALIASES[id]) { location.hash = ALIASES[id]; return; }   // re-enters via hashchange
   if (currentId === id) return;
 
@@ -433,12 +443,12 @@ async function route() {
   const pm = /^page\/([a-z0-9-]+)(\/edit)?$/.exec(id);
   const isNew = pm?.[1] === 'new';
   const page = pm && !isNew ? pages.find((p) => p.id === pm[1]) : null;
-  if (pm && !page && (!isNew || pages.length >= MAX_PAGES)) { location.hash = 'play'; return; }
+  if (pm && !page && (!isNew || pages.length >= MAX_PAGES)) { location.hash = 'home'; return; }
 
   // Before unmount: the view is about to empty the stage its marked panel lives in.
   toggleFocus(false);
   unmountAll();
-  ctx.kb.clearHighlights();
+  ctx.kb.clearHighlights([dockScale.OWNER]);   // the scale you picked outlives the tab
   ctx.kb.setGhost([]);
   ctx.kb.clearAllLabels();
   stage.replaceChildren();
@@ -450,23 +460,133 @@ async function route() {
 
   if (isNew || pm?.[2]) { openBuilder(page); return; }
   if (page) { await mountPage(page, seq); return; }
-  const known = VIEWS[id] ? id : 'play';
+  const tab = tabOf(id);
+  if (tab) { rememberTab(id); await mountTab(tab, seq); return; }
+  // #view/<id>: one view, whole, on the stage, as every tab was before 0.17. Not in the
+  // nav; it is how ui_check holds each view's own panels to the layout rules, and a way
+  // to see everything a view has in one place.
+  const vm = /^view\/([a-z]+)$/.exec(id);
+  if (vm && VIEWS[vm[1]] && vm[1] !== 'home') {
+    await mountView(vm[1], VIEWS[vm[1]], stage, vm[1], seq);
+    return;
+  }
+  const known = VIEWS[id] ? id : 'home';
   await mountView(known, VIEWS[known], stage, id, seq);
+}
+
+/* Where a bare launch lands: Home, unless you asked it to open where you left off. */
+function startRoute() {
+  const ui = ctx.state?.settings?.ui || {};
+  return ui.start_on === 'last' && tabOf(ui.last_tab) ? ui.last_tab : 'home';
+}
+
+/* The tab you were last on, for Home's "pick up where you left off". Saved quietly,
+   and only when it changes. */
+function rememberTab(id) {
+  const ui = ctx.state?.settings?.ui;
+  if (!ui || ui.last_tab === id) return;
+  ui.last_tab = id;
+  api.post('/api/settings', { ui: { last_tab: id } }).catch(() => {});
+}
+
+/* ── the six tabs ─────────────────────────────────────────────────────────── */
+/* A tab is one or more views stacked down the stage, each showing only the panels that
+   belong to the tab (tabs.js). Each pane's layout is saved under tab:<tab>:<view>, so
+   moving a panel on one tab never moves it on another. */
+const isSimple = () => (ctx.state?.settings?.ui?.detail || 'simple') === 'simple';
+
+async function mountTab(tab, seq) {
+  const shell = h('div.tab', { 'data-tab': tab.id });
+  const panes = tab.panes.map((pane) => ({ pane, el: h('div.tab__pane', { 'data-view': pane.view }) }));
+  shell.append(...panes.map((p) => p.el), tabFoot(tab));
+  stage.append(shell);
+  for (const { pane, el } of panes) {
+    if (seq !== routeSeq) return;
+    await mountView(pane.view, VIEWS[pane.view], el, `tab:${tab.id}:${pane.view}`, seq,
+                    pane.show, { tabPane: pane });
+  }
+}
+
+/* Under a tab in Simple: what is not on screen, and one click to show it. */
+function tabFoot(tab) {
+  const hidden = hiddenInSimple(tab);
+  if (!hidden.length) return h('div.tab__foot', { hidden: true });
+  const list = hidden.length > 1 ? `${hidden.slice(0, -1).join(', ')} and ${hidden.at(-1)}` : hidden[0];
+  return h('div.tab__foot', { hidden: !isSimple() },
+    h('span', null, `Simple view. Hidden here: ${list}.`),
+    h('button.btn.btn--sm', { type: 'button', onclick: () => setDetail('full') }, 'Show everything'));
+}
+
+/* Simple or Full, everywhere at once and without a remount: a band playing on Learn
+   plays on. */
+async function setDetail(level, { persist = true } = {}) {
+  if (!ctx.state.settings) ctx.state.settings = {};
+  ctx.state.settings.ui = { ...(ctx.state.settings.ui || {}), detail: level };
+  paintDetail();
+  for (const m of mounted) if (m.tabPane) applyPaneDetail(m.root, m.tabPane, level === 'simple');
+  for (const f of stage.querySelectorAll('.tab__foot')) {
+    if (f.childElementCount) f.hidden = level !== 'simple';
+  }
+  if (persist) {
+    try {
+      const settings = await api.post('/api/settings', { ui: { detail: level } });
+      if (settings) ctx.state.settings = settings;
+    } catch (err) { toast(err.message, 'bad'); }
+  }
+}
+ctx.setDetail = (level) => setDetail(level);
+
+function paintDetail() {
+  const simple = isSimple();
+  for (const b of document.querySelectorAll('#detail [data-detail]')) {
+    const on = (b.dataset.detail === 'simple') === simple;
+    b.classList.toggle('is-on', on);
+    b.setAttribute('aria-pressed', String(on));
+  }
+}
+
+for (const b of document.querySelectorAll('#detail [data-detail]')) {
+  b.addEventListener('click', () => setDetail(b.dataset.detail));
+}
+
+/* ── the metronome, from any tab ──────────────────────────────────────────── */
+/* It used to live in Play, four panels deep. Starting and stopping it, and the tempo,
+   are things you want wherever you are; its settings are on Practice (right-click). */
+const railMetro = $('#rail-metro');
+railMetro?.addEventListener('click', () => api.post('/api/metronome/toggle').catch((err) => toast(err.message, 'bad')));
+railMetro?.addEventListener('contextmenu', (e) => { e.preventDefault(); location.hash = 'practice'; });
+let railBeat = -1;
+function paintRailMetro(s) {
+  const m = s.metronome;
+  if (!m || !railMetro) return;
+  railMetro.classList.toggle('is-on', !!m.running);
+  railMetro.setAttribute('aria-pressed', String(!!m.running));
+  const bpm = Math.round(m.running ? m.effective_bpm : (m.config?.bpm ?? m.effective_bpm ?? 0));
+  const v = $('#rail-metro-bpm');
+  if (v && v.textContent !== String(bpm)) v.textContent = String(bpm);
+  if (m.running && m.beat !== railBeat) {
+    railBeat = m.beat;
+    railMetro.classList.toggle('is-down', m.beat === 0);
+    railMetro.classList.remove('is-tick');
+    void railMetro.offsetWidth;
+    railMetro.classList.add('is-tick');
+  } else if (!m.running) railBeat = -1;
 }
 
 /* `layoutKey` is what layout.js saves the arrangement under: the view id on its own
    tab, `page:<id>:<view>` in a page pane, so a page never rearranges the real tab. */
-async function mountView(id, view, root, layoutKey, seq, panels = null) {
-  const m = { id, view, root, layoutKey, panels, ctx: viewCtx(id, panels) };
+async function mountView(id, view, root, layoutKey, seq, panels = null, { tabPane = null } = {}) {
+  const m = { id, view, root, layoutKey, panels, tabPane, ctx: viewCtx(id, panels) };
   mounted.push(m);
   await view.mount?.(root, m.ctx);
   // Routed away (or remounted) while mount() was awaiting: the pane is not ours now.
   if (seq !== routeSeq || !mounted.includes(m)) return;
-  if (panels) fullWidth(root);
+  if (panels && !tabPane) fullWidth(root);
   // After mount, so it operates on the DOM the view actually built. No view knows
   // this exists; a new panel is rearrangeable without being registered anywhere.
   for (const grid of root.querySelectorAll('.grid')) attachLayout(grid, layoutKey);
-  if (panels) pickPanels(root, panels);
+  if (tabPane) applyPaneDetail(root, tabPane, isSimple());
+  else if (panels) pickPanels(root, panels);
   if (ctx.status) view.status?.(ctx.status, m.ctx);
 }
 
@@ -511,7 +631,7 @@ async function refresh(viewId = null) {
   // drift from the file (a settings reset) and a later save would put back what went.
   pages = validPages(ctx.state.settings?.ui?.pages);
   paintNav();
-  const onPage = pages.some((p) => currentId === `page/${p.id}`);
+  const onPage = pages.some((p) => currentId === `page/${p.id}`) || !!tabOf(currentId);
   const m = viewId && onPage ? mounted.find((x) => x.id === viewId) : null;
   if (!m) {
     currentId = null;          // force a rebuild against the new state
@@ -522,7 +642,7 @@ async function refresh(viewId = null) {
   mounted = mounted.filter((x) => x !== m);
   unmountOne(m);
   m.root.replaceChildren();
-  await mountView(m.id, m.view, m.root, m.layoutKey, routeSeq, m.panels);
+  await mountView(m.id, m.view, m.root, m.layoutKey, routeSeq, m.panels, { tabPane: m.tabPane });
 }
 
 /* ── custom pages ─────────────────────────────────────────────────────────── */
@@ -767,7 +887,7 @@ async function deletePage(page) {
   closeNavMenu();
   const now = await pagesOnDisk();
   if (!now || !await storePages(now.filter((p) => p.id !== page.id))) return;
-  if (currentId === `page/${page.id}` || currentId === `page/${page.id}/edit`) location.hash = 'play';
+  if (currentId === `page/${page.id}` || currentId === `page/${page.id}/edit`) location.hash = 'home';
 }
 
 function openBuilder(page) {
@@ -784,7 +904,7 @@ function openBuilder(page) {
     },
     onDelete: async () => {
       const now = await pagesOnDisk();
-      if (now && await storePages(now.filter((p) => p.id !== page.id))) location.hash = 'play';
+      if (now && await storePages(now.filter((p) => p.id !== page.id))) location.hash = 'home';
     },
   }));
 }
@@ -821,7 +941,7 @@ function goPage(n) {
 // The nav order, and the only definition of it -- the number hotkeys are derived from
 // this array's length below, so adding or removing a tab is a one-line change here plus
 // the matching anchor in index.html.
-const ORDER = ['play', 'practice', 'layers', 'tools', 'stats', 'settings'];
+const ORDER = TAB_IDS;
 
 /* ── the note roll ────────────────────────────────────────────────────────── */
 /* THE ROLL IS FULL SCREEN OR IT IS NOT OPEN. There used to be a 150px strip as well,
@@ -1817,9 +1937,13 @@ $('#roll-page-next')?.addEventListener('click', () => turnPage(1));
    for panic, because the one moment you most need all-notes-off is the moment a
    stuck note is screaming and the cursor happens to be in a search box. */
 export const ACTIONS = [
+  {
+    id: 'view:home', label: 'Home', group: 'Go to', key: 'h',
+    run: () => { location.hash = 'home'; },
+  },
   ...ORDER.map((view, i) => ({
     id: `view:${view}`,
-    label: view[0].toUpperCase() + view.slice(1),
+    label: tabOf(view).label,
     group: 'Go to',
     key: String(i + 1),
     run: () => { location.hash = view; },
@@ -1966,10 +2090,13 @@ window.addEventListener('beforeunload', () => { if (ws) { ws.onclose = null; ws.
   // something you did last week is an app that has taken a decision off you.
   primeLayout(ctx.state);
   pages = validPages(ctx.state?.settings?.ui?.pages);
-  navPinned = !!ctx.state?.settings?.ui?.nav_pinned;
+  // Open with its labels unless you folded it: a strip of unlabelled icons was the
+  // first thing testers could not find their way around.
+  navPinned = ctx.state?.settings?.ui?.nav_pinned ?? true;
+  paintDetail();
   paintNav('');
   for (const problem of ctx.state.errors || []) toast(problem, 'bad', 12000);
   await route();
   connect();
-  if (ctx.state?.settings?.ui && !ctx.state.settings.ui.tour_seen) startTour(ctx);
+  // The tour no longer opens on its own: Home offers it, beside the three ways in.
 })();

@@ -29,8 +29,12 @@ export const CHAPTERS = [
     body: [
       'A workspace, not a course. Nothing is locked, nothing is scored, and no lesson ',
       'is waiting. Keys opens, sounds good and gets out of the way.', h('br'), h('br'),
-      'Six tabs down the left, or press ', b('1'), '–', b('6'), '. Every shortcut in ',
-      'the app is rebindable in Settings.',
+      'Six tabs down the left, named for what you came to do: ', b('Play'), ', ',
+      b('Learn'), ', ', b('Practice'), ', ', b('Create'), ', ', b('Progress'), ' and ',
+      b('Setup'), '. Press ', b('1'), '–', b('6'), ' for them and ', b('H'), ' for Home. ',
+      'Every shortcut in the app is rebindable in Settings.', h('br'), h('br'),
+      b('Simple'), ' and ', b('Full'), ', top right, decide how much each tab shows. ',
+      'Simple keeps to what you need to play; Full adds every fine-tuning panel.',
     ],
   },
   /* Second, and the only chapter that asks you for something. It is this early because
@@ -50,7 +54,7 @@ export const CHAPTERS = [
       'when you open a piece written for more keys than you own. Get it right once and ',
       'the app stops being wrong about the instrument in front of you.', h('br'), h('br'),
       'It is ', b('88'), ' unless you say otherwise, and you can change it whenever — ',
-      b('Sound'), ' → ', b('Your keyboard'), ', which is where to come back the day you ',
+      b('Setup'), ' → ', b('Your keyboard'), ', which is where to come back the day you ',
       'plug in a full piano.',
     ],
     build: (ctx) => keyboardPicker(ctx),
@@ -67,28 +71,28 @@ export const CHAPTERS = [
     ],
   },
   {
-    id: 'touch', tab: 'tools', title: 'Touch and highlighting',
+    id: 'touch', tab: 'setup', title: 'Touch and highlighting',
     body: [
       b('Touch response'), ' changes how hard you have to hit for a loud note. A ',
       'weighted action and a light one want different curves; there is no correct ',
       'setting, only the one that stops fighting you.', h('br'), h('br'),
-      'The ', b('scale highlighter'), ' lights the notes of a scale on the docked ',
+      'The ', b('scale highlighter'), ', on Play, lights the notes of a scale on the docked ',
       'keyboard. It changes nothing about what sounds — it is a map, not a filter.',
     ],
   },
   {
-    id: 'layers', tab: 'layers', title: 'Splits and layers',
+    id: 'layers', tab: 'create', title: 'Splits and layers',
     body: [
       'The one worth knowing. A ', b('split'), ' puts one sound in your left hand and ',
       'another in your right — walking bass under a piano melody, on one keyboard. A ',
       b('layer'), ' puts two sounds on the same keys so they sound together, piano ',
       'with strings underneath.', h('br'), h('br'),
-      'One click each at the top of the tab. The zone editor underneath is there when ',
-      'you want six of them with your own ranges and volumes.',
+      'One click each at the top of Create. The zone editor underneath (in Full) is ',
+      'there when you want six of them with your own ranges and volumes.',
     ],
   },
   {
-    id: 'pedal', tab: 'tools', title: 'The pedal, four ways',
+    id: 'pedal', tab: 'setup', title: 'The pedal, four ways',
     body: [
       'Normally it is the damper, handled inside the synth. It can also be:', h('br'),
       b('Zone'), ' — hold it to switch which zones are live.', h('br'),
@@ -129,17 +133,18 @@ export const CHAPTERS = [
     ],
   },
   {
-    id: 'metronome', tab: 'play', title: 'Play — the click',
+    id: 'metronome', tab: 'practice', title: 'The click',
     body: [
       'Scheduled on the audio clock rather than a software timer, so it cannot drift ',
-      'against what you hear. ', b('M'), ' toggles it from any tab.', h('br'), h('br'),
+      'against what you hear. The tempo sits in the top bar on every tab: click it, or ',
+      'press ', b('M'), ', to start and stop. Its settings are on Practice.', h('br'), h('br'),
       'The ', b('tempo ramp'), ' climbs as you go. Start slower than feels necessary ',
       'and press ', b('Drop a step'), ' when you miss — that loop is what builds speed, ',
       'rather than playing fast badly.',
     ],
   },
   {
-    id: 'theory', tab: 'tools', title: 'Chords & scales',
+    id: 'theory', tab: 'learn', title: 'Chords & scales',
     body: [
       'Pick any root and any scale or chord and it shows you the shape — but the big ',
       'numbers are the ', b('gaps between the notes'), ', because that is the part you ',
@@ -150,7 +155,7 @@ export const CHAPTERS = [
     ],
   },
   {
-    id: 'backing', tab: 'tools', title: 'Backing tracks',
+    id: 'backing', tab: 'create', title: 'Backing tracks',
     body: [
       'Paste any video link and it plays in the tab with its normal controls. Useful ',
       'for playing along, and for slowing something down to learn it.', h('br'), h('br'),
@@ -159,7 +164,7 @@ export const CHAPTERS = [
     ],
   },
   {
-    id: 'loop', tab: 'play', title: 'The loop station',
+    id: 'loop', tab: 'create', title: 'The loop station',
     body: [
       'Record a few bars, and it plays back while you record the next part over it. ',
       'Five layers, each on its own channel with its own instrument — so a bass line, ',
@@ -179,7 +184,7 @@ export const CHAPTERS = [
     ],
   },
   {
-    id: 'sheet', tab: 'practice', title: 'Sheet music',
+    id: 'sheet', tab: 'learn', title: 'Sheet music',
     body: [
       'Import a ', b('MusicXML'), ' file — .musicxml or .mxl — into ', b('Songs'), ' and ',
       'Keys engraves it. Every notation program exports it, and a ', b('.mid'), ' works ',
@@ -199,7 +204,7 @@ export const CHAPTERS = [
     ],
   },
   {
-    id: 'stats', tab: 'stats', title: 'Stats',
+    id: 'stats', tab: 'progress', title: 'Progress',
     body: [
       'Everything Keys has noticed: which keys you actually use, which chords, what ',
       'key you play in, what time of day, how evenly, how hard.', h('br'), h('br'),
@@ -210,29 +215,28 @@ export const CHAPTERS = [
   {
     id: 'pages', tab: null, title: 'Pages of your own',
     body: [
-      'Under the six tabs, ', b('+ New page'), ' builds a tab out of the panels Play, ',
-      'Practice, Layers and Tools already have — Jam beside the scale highlighter and ',
-      'Chords & scales, say. Start from ', b('Solo practice'), ', ', b('Everything'), ' or ',
+      'Under the six tabs, ', b('+ New page'), ' builds a tab out of any of the panels ',
+      'the tabs already have — Jam beside the scale highlighter and Chords & scales, say. Start from ', b('Solo practice'), ', ', b('Everything'), ' or ',
       b('Blank'), ', tick what you want and pick the columns.', h('br'), h('br'),
       'Up to six pages; the first three open on ', b('7'), ', ', b('8'), ' and ', b('9'),
       '. ', b('Edit'), ' on a page changes it.',
     ],
   },
   {
-    id: 'yours', tab: 'settings', title: 'Making it yours',
+    id: 'yours', tab: 'setup', title: 'Making it yours',
     body: [
       'Every panel in the app drags by its header and resizes with the arrows on ',
       'hover, at a quarter, half or full width. The arrangement is per tab and saves ',
       'as you go, so put what you use at the top.', h('br'), h('br'),
       'The ', b('gear'), ' in the top-right corner holds everything about the app: ',
       'eleven ', b('themes'), ', rebindable ', b('shortcuts'), ', the session-clock ',
-      'timeout, your data and this tutorial. The ', b('Sound'), ' tab is the rig — ',
-      'MIDI in, audio out and SoundFonts. Reverb and chorus are in ', b('Play'),
-      ', with the instrument they colour.',
+      'timeout, your data and this tutorial. The ', b('Setup'), ' tab is the rig — ',
+      'MIDI in, audio out, touch, the pedal and SoundFonts. Reverb and chorus are in ',
+      b('Play'), ' (in Full), with the instrument they colour.',
     ],
   },
   {
-    id: 'data', tab: 'settings', title: 'Your data, and updates',
+    id: 'data', tab: 'setup', title: 'Your data, and updates',
     body: [
       'Everything Keys keeps is in one folder on this machine, listed in Settings with ',
       'its size, and each part can be deleted on its own. There is no account, no ',

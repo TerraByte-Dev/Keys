@@ -23,7 +23,12 @@ import { DEFAULT_ICON, ICONS, ICON_NAMES, icon } from './icons.js';
 
 export const MAX_PAGES = 6;
 export const PAGE_VIEWS = ['play', 'practice', 'layers', 'tools', 'stats'];
-const VIEW_TITLES = { play: 'Play', practice: 'Practice', layers: 'Layers', tools: 'Tools', stats: 'Stats' };
+/* The builder groups panels by the view they were written in, which since 0.17 is no
+   longer a tab (tabs.js spreads them out). So each group says what is in it. */
+const VIEW_TITLES = {
+  play: 'Sounds, metronome & loops', practice: 'Jam, songs & exercises', layers: 'Splits & layers',
+  tools: 'Theory, pedal & backing tracks', stats: 'Progress',
+};
 
 /* slug = what layout.js derives from the panel's title (its data-panel), or the
    data-slot of a nested grid that is not a layout panel (Practice's exercise shelf).

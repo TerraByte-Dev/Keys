@@ -55,7 +55,11 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tools"))
 
-VIEWS = ("play", "practice", "layers", "tools", "stats", "settings")
+# Each view whole, on its own route (#view/<id>): the layout rules are about a view's own
+# panels, wherever a tab shows them. TABS are what the nav shows since 0.17, each one or
+# more views stacked, audited the same way at both levels of detail.
+VIEWS = ("view/play", "view/practice", "view/layers", "view/tools", "view/stats", "view/settings")
+TABS = ("play", "learn", "practice", "create", "progress", "setup")
 WIDTHS = ((1600, 1000), (1280, 860), (1920, 1080))
 
 # A panel taller than its content by more than this is a panel in an empty box.
@@ -487,7 +491,7 @@ def key_change_checks(page, base: str, check) -> None:
     page.request.post(f"{base}/api/settings", data={"ui": {"jam": {
         "music": "pop", "game": "solo", "level": 1, "key": "C-major", "pin": "off", "bars": 1, "bpm": 160,
         "wander": False, "mine": []}}})
-    page.goto(f"{base}/#practice", wait_until="networkidle")
+    page.goto(f"{base}/#view/practice", wait_until="networkidle")
     page.reload(wait_until="networkidle")
     page.wait_for_timeout(2200)
     pick(page, "Level", "4", 600)
@@ -518,6 +522,99 @@ def key_change_checks(page, base: str, check) -> None:
     page.click(".jam__go")
 
 
+def tabs_checks(browser, port: int, errs: list[str]) -> list[str]:
+    """0.17's tabs: Home and its doors, old hashes, the number keys, Simple and Full, and
+    the metronome in the rail."""
+    fails: list[str] = []
+    page = browser.new_page(viewport={"width": 1600, "height": 1000})
+    page.on("pageerror", lambda e: errs.append(str(e)))
+    base = f"http://127.0.0.1:{port}"
+
+    def check(label: str, passed: bool, detail: str = "") -> None:
+        print(f"  [{'PASS' if passed else 'FAIL'}] {label}" + (f" -- {detail}" if detail else ""))
+        if not passed:
+            fails.append(f"tabs: {label} {detail}".strip())
+
+    def go(hash_: str, wait: int = 2000) -> None:
+        page.evaluate(f"location.hash = '{hash_}'")
+        page.wait_for_timeout(wait)
+
+    def shown() -> list[str]:
+        return page.evaluate("""() => [...document.querySelectorAll('#stage .tab__pane > .grid > [data-panel], #stage .tab__pane > .grid > [data-slot]')]
+          .filter((e) => !e.classList.contains('is-unpicked')).map((e) => e.dataset.panel || e.dataset.slot)""")
+
+    print("\ntabs: Home, Simple and Full, the rail metronome")
+    page.request.post(f"{base}/api/settings", data={"ui": {"start_on": "home", "last_tab": None}})
+    page.goto(f"{base}/", wait_until="networkidle")
+    page.wait_for_timeout(1600)
+    doors = page.evaluate("[...document.querySelectorAll('.home__door')].map((d) => d.dataset.door)")
+    check("a bare launch opens Home, with its three doors", page.evaluate("location.hash") in ("", "#home")
+          and doors == ["play", "learn", "practice"], f"{page.evaluate('location.hash')} {doors}")
+    page.click(".home__door[data-door='learn']")
+    page.wait_for_timeout(2000)
+    check("the Learn door opens Learn: Chords & scales, Jam and Songs",
+          page.evaluate("location.hash") == "#learn" and {"chords-scales", "jam", "songs"} <= set(shown()), str(shown()))
+
+    aliases = {"tools": "#learn", "layers": "#create", "stats": "#progress", "settings": "#setup", "metronome": "#practice"}
+    got = {}
+    for old, want in aliases.items():
+        go(old, 900)
+        got[old] = page.evaluate("location.hash")
+    check("0.16's hashes land on the tab that has their panels now", got == aliases, str(got))
+
+    keys = {}
+    for k, want in zip("123456", TABS):
+        page.evaluate("document.activeElement?.blur?.()")
+        page.keyboard.press(k)
+        page.wait_for_timeout(700)
+        keys[k] = page.evaluate("location.hash")
+    page.keyboard.press("h")
+    page.wait_for_timeout(700)
+    keys["h"] = page.evaluate("location.hash")
+    check("1-6 are the six tabs in order, H is Home",
+          keys == {**{k: f"#{t}" for k, t in zip("123456", TABS)}, "h": "#home"}, str(keys))
+
+    simple_hides = page.evaluate("async () => (await import('/tabs.js')).TABS.map((t) => [t.id, t.panes.flatMap((p) => p.simple)])")
+    for tab, hidden in simple_hides:
+        go(tab)
+        full = shown()
+        page.click("#detail [data-detail='simple']")
+        page.wait_for_timeout(500)
+        simple = shown()
+        foot = page.evaluate("(() => { const f = document.querySelector('.tab__foot'); return f && !f.hidden ? f.textContent : ''; })()")
+        page.click("#detail [data-detail='full']")
+        page.wait_for_timeout(500)
+        back = shown()
+        check(f"{tab}: Simple hides exactly {hidden or 'nothing'}, says so at the foot, and Full brings it back",
+              set(full) - set(simple) == set(hidden) and set(hidden) <= set(full) and back == full
+              and (bool(foot) == bool(hidden)), f"full {full}, simple {simple}, foot {foot!r}")
+    saved = page.request.get(f"{base}/api/settings").json()["ui"].get("detail")
+    check("the level is saved", saved == "full", str(saved))
+
+    page.goto(f"{base}/#play", wait_until="networkidle")
+    page.wait_for_timeout(1600)
+    shown_bpm = page.evaluate("document.getElementById('rail-metro-bpm').textContent")
+    page.click("#rail-metro")
+    page.wait_for_timeout(1500)
+    on = page.evaluate("async () => ({ cls: document.getElementById('rail-metro').classList.contains('is-on'), "
+                       "running: (await import('/app.js')).ctx.status?.metronome?.running })")
+    page.click("#rail-metro")
+    page.wait_for_timeout(1500)
+    off = page.evaluate("async () => (await import('/app.js')).ctx.status?.metronome?.running")
+    check("the rail shows the tempo on every tab and starts and stops the metronome",
+          shown_bpm.isdigit() and on["cls"] and on["running"] is True and off is False, f"{shown_bpm} {on} {off}")
+
+    page.request.post(f"{base}/api/settings", data={"ui": {"start_on": "last", "last_tab": "create"}})
+    page.goto(f"{base}/", wait_until="networkidle")
+    page.wait_for_timeout(1600)
+    check("Open where I left off: a bare launch goes to the last tab", page.evaluate("location.hash") == "",
+          page.evaluate("location.hash"))
+    check("...showing that tab's panels", "build-one" in shown(), str(shown()))
+    page.request.post(f"{base}/api/settings", data={"ui": {"start_on": "home"}})
+    page.close()
+    return fails
+
+
 def jam_checks(browser, port: int, errs: list[str]) -> list[str]:
     """Jam with the band playing: focus in and out by every door."""
     fails: list[str] = []
@@ -541,7 +638,7 @@ def jam_checks(browser, port: int, errs: list[str]) -> list[str]:
     page.request.post(f"{base}/api/settings", data={"ui": {"jam": {
         "mode": "answer", "key": "A-minor", "pin": "nope", "bars": 3, "compSound": 7,
         "mine": [{"root": "H", "quality": "q"}]}}})
-    page.goto(f"{base}/#practice", wait_until="networkidle")
+    page.goto(f"{base}/#view/practice", wait_until="networkidle")
     page.wait_for_timeout(2200)
     shown = page.evaluate("""() => Object.fromEntries([...document.querySelectorAll('.jam__opt')].filter((o) => o.offsetParent)
       .map((o) => [o.querySelector('.jam__lbl').textContent, o.querySelector('.seg__btn.is-on')?.textContent ?? o.querySelector('select')?.value]))""")
@@ -685,7 +782,7 @@ def jam_checks(browser, port: int, errs: list[str]) -> list[str]:
           not page.evaluate(FOCUS)["on"] and page.evaluate("!!document.querySelector('#ex-host .build')"))
 
     press("g")
-    page.evaluate("location.hash = 'play'")
+    page.evaluate("location.hash = 'view/play'")
     page.wait_for_timeout(1200)
     f = page.evaluate(FOCUS)
     check("changing tab leaves focus", not f["on"] and f["marked"] == 0 and ".nav" in f["chrome"])
@@ -813,7 +910,7 @@ def jam_fit_checks(browser, port: int, errs: list[str]) -> list[str]:
         "pages": [{"id": f"jamfit{n}", "name": f"Jam fit {n}", "cols": n, "panes": panes[:n]} for n in (1, 2, 3)]}})
     for w, h in JAM_FIT_SIZES:
         page.set_viewport_size({"width": w, "height": h})
-        page.goto(f"{base}/#practice", wait_until="networkidle")
+        page.goto(f"{base}/#view/practice", wait_until="networkidle")
         page.reload(wait_until="networkidle")       # the settings as posted, whatever came before
         page.wait_for_timeout(2200)
         # Stopped, the first view of the tab: nothing under an empty Next -- no lone rule.
@@ -886,7 +983,7 @@ def jam_fit_checks(browser, port: int, errs: list[str]) -> list[str]:
         # just before a change), at each span; and at a quarter the key change coming keeps
         # Jam's height, as it does whole width.
         page.request.post(f"{base}/api/settings", data={"ui": {"jam": {"level": 4, "key": "F#-major", "pin": "key"}}})
-        page.goto(f"{base}/#practice", wait_until="networkidle")
+        page.goto(f"{base}/#view/practice", wait_until="networkidle")
         page.reload(wait_until="networkidle")   # a hash-only goto would keep the old settings
         page.wait_for_timeout(2200)
         page.click(".mod:has(> .jam) .jam__go")
@@ -910,7 +1007,7 @@ def jam_fit_checks(browser, port: int, errs: list[str]) -> list[str]:
         # Blues: a chip a chord of the twelve bars in the phrase, drawn while the band
         # plays. A quarter must not be taller than the half it folds from.
         page.request.post(f"{base}/api/settings", data={"ui": {"jam": {"music": "blues", "level": 3, "key": "C-major"}}})
-        page.goto(f"{base}/#practice", wait_until="networkidle")
+        page.goto(f"{base}/#view/practice", wait_until="networkidle")
         page.reload(wait_until="networkidle")   # a hash-only goto would keep the old settings
         page.wait_for_timeout(2200)
         page.click(".mod:has(> .jam) .jam__go")
@@ -1044,7 +1141,7 @@ def transport_checks(browser, port: int, errs: list[str]) -> list[str]:
         return abs(r["left"] - left) < 0.02 and abs(r["width"] - width) < 0.02
 
     print("\ntransport, a song on the roll")
-    page.goto(f"http://127.0.0.1:{port}/#play", wait_until="networkidle")
+    page.goto(f"http://127.0.0.1:{port}/#view/play", wait_until="networkidle")
     page.wait_for_timeout(1500)
     page.evaluate(SPY)
     bars = page.evaluate(TR_OPEN, [transport_fixture(), False])
@@ -1648,7 +1745,7 @@ def pages_checks(browser, port: int, errs: list[str]) -> list[str]:
     registry = page.evaluate("async () => (await import('/pages.js')).PANELS")
     every = {}
     for view in ("play", "practice", "layers", "tools", "stats"):
-        go(view)
+        go(f"view/{view}")
         dom = page.evaluate(DOM_PANELS)
         every[view] = dom
         reg = [p["slug"] for p in registry if p["view"] == view]
@@ -1656,7 +1753,7 @@ def pages_checks(browser, port: int, errs: list[str]) -> list[str]:
               f"DOM {dom} vs registry {reg}")
 
     # 2. Chords & scales lights every key of the scale across the dock (spec D).
-    go("tools")
+    go("view/tools")
     page.click("#th-roots button:text-is('B')")
     page.wait_for_timeout(400)
     page.select_option("#th-shape", "minor_pentatonic")
@@ -1837,7 +1934,7 @@ def pages_checks(browser, port: int, errs: list[str]) -> list[str]:
           str(kept))
 
     # 6. Leaving the page stops the band and clears every highlight owner.
-    go("play", 2200)
+    go("view/play", 2200)
     left = page.evaluate("document.querySelectorAll('#dock .key.is-highlight').length")
     check("leaving the page stops the band and clears the dock",
           page.evaluate(BAND).get("running") is not True and left == 0, f"{left} still lit")
@@ -1859,7 +1956,7 @@ def pages_checks(browser, port: int, errs: list[str]) -> list[str]:
     post = """(keys) => fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ keys }) })"""
     page.evaluate(post, KEYS_013)
-    go("play", 300)
+    go("view/play", 300)
     page.reload(wait_until="networkidle")
     page.wait_for_timeout(2000)
     binds = page.evaluate("async () => (await import('/app.js')).getBinds()")
@@ -1868,7 +1965,7 @@ def pages_checks(browser, port: int, errs: list[str]) -> list[str]:
     page.wait_for_timeout(1200)
     ran, where = page.evaluate(METRO), page.evaluate("location.hash")
     check("a 0.13 map with the metronome on 7: 7 starts the metronome, page 1 is left unset",
-          ran is True and where == "#play" and binds.get("metronome") == "7" and not binds.get("page:1")
+          ran is True and where == "#view/play" and binds.get("metronome") == "7" and not binds.get("page:1")
           and binds.get("page:2") == "8", f"running {ran}, at {where}, binds {binds}")
     page.keyboard.press("7")
     page.wait_for_timeout(600)
@@ -1959,7 +2056,7 @@ def pages_fix_checks(browser, port: int, errs: list[str]) -> list[str]:
         return page.evaluate("location.hash.slice(6)")
 
     print("\npages, once several views share a document")
-    page.goto(f"http://127.0.0.1:{port}/#play", wait_until="networkidle")
+    page.goto(f"http://127.0.0.1:{port}/#view/play", wait_until="networkidle")
     page.wait_for_timeout(2200)
     pages = page.evaluate("async () => (await (await fetch('/api/settings')).json()).ui.pages")
     ids = {p["name"]: p["id"] for p in pages}
@@ -2070,7 +2167,7 @@ def pages_fix_checks(browser, port: int, errs: list[str]) -> list[str]:
     # 3c. The builder shows the page as columns and moves a pane between and within them.
     go("page/old-grid/edit", 900)
     prev = page.evaluate(PREVIEW)
-    check("the builder previews the page as its columns", prev == [["Practice", "Tools"], ["Play", "Layers"]],
+    check("the builder previews the page as its columns", prev == [["Jam, songs & exercises", "Theory, pedal & backing tracks"], ["Sounds, metronome & loops", "Splits & layers"]],
           str(prev))
     page.click("#pb-order .pb__col[data-col='0'] .pb__row[data-view='practice'] [data-move='right']")
     after_right = page.evaluate(PREVIEW)
@@ -2081,8 +2178,8 @@ def pages_fix_checks(browser, port: int, errs: list[str]) -> list[str]:
       ).join(' ')""")
     check("...→ moves a pane into the next column at the same height, ↑ up its own column, and an arrow "
           "with nowhere to go is disabled",
-          after_right == [["Tools"], ["Practice", "Play", "Layers"]]
-          and after_up == [["Tools"], ["Practice", "Layers", "Play"]]
+          after_right == [["Theory, pedal & backing tracks"], ["Jam, songs & exercises", "Sounds, metronome & loops", "Splits & layers"]]
+          and after_up == [["Theory, pedal & backing tracks"], ["Jam, songs & exercises", "Splits & layers", "Sounds, metronome & loops"]]
           and dis == "tools:leftupdown practice:upright layers:right play:downright", f"{after_right} {after_up} {dis}")
     page.click("#pb-cols button:text-is('3')")
     three = page.evaluate(PREVIEW)
@@ -2092,8 +2189,8 @@ def pages_fix_checks(browser, port: int, errs: list[str]) -> list[str]:
     # is 2 + 1 + 1, no column left empty; back at two is the arrangement made at two.
     check("...a new column count shares the panes out in reading order as evenly as they go "
           "(4 at three is 2+1+1, none empty), and going back restores the arrangement it had",
-          three == [["Tools", "Practice"], ["Layers"], ["Play"]]
-          and back == [["Tools"], ["Practice", "Layers", "Play"]], f"{three} then {back}")
+          three == [["Theory, pedal & backing tracks", "Jam, songs & exercises"], ["Splits & layers"], ["Sounds, metronome & loops"]]
+          and back == [["Theory, pedal & backing tracks"], ["Jam, songs & exercises", "Splits & layers", "Sounds, metronome & loops"]], f"{three} then {back}")
     page.click("#pb-save")
     page.wait_for_timeout(2600)
     cols = page.evaluate(COLUMNS)
@@ -2112,8 +2209,8 @@ def pages_fix_checks(browser, port: int, errs: list[str]) -> list[str]:
     page.click("#pb-cols button:text-is('3')")
     solo3 = page.evaluate(PREVIEW)
     check("...Solo practice to 1 column and back is Jam alone again, and at 3 every column has a pane",
-          solo0 == [["Practice"], ["Play", "Tools"]] and solo2 == solo0
-          and solo3 == [["Practice"], ["Play"], ["Tools"]], f"{solo0} -> {solo2}, at 3 {solo3}")
+          solo0 == [["Jam, songs & exercises"], ["Sounds, metronome & loops", "Theory, pedal & backing tracks"]] and solo2 == solo0
+          and solo3 == [["Jam, songs & exercises"], ["Sounds, metronome & loops"], ["Theory, pedal & backing tracks"]], f"{solo0} -> {solo2}, at 3 {solo3}")
     page.click("#pb-cancel")
     page.wait_for_timeout(600)
     page.evaluate(POST_PAGES, now)
@@ -2155,7 +2252,7 @@ def pages_fix_checks(browser, port: int, errs: list[str]) -> list[str]:
     # 5. Focus on a page with a run waiting on the server: G still focuses Jam.
     page.evaluate("fetch('/api/exercises/reading/start', { method: 'POST' })")
     page.wait_for_timeout(500)
-    go("play", 1500)
+    go("view/play", 1500)
     go(f"page/{solo}", 2600)
     page.evaluate("document.activeElement?.blur?.()")
     page.keyboard.press("g")
@@ -2187,17 +2284,17 @@ def pages_fix_checks(browser, port: int, errs: list[str]) -> list[str]:
     page.evaluate("""fetch('/api/data/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ what: 'settings', confirm: 'settings' }) })""")
     page.wait_for_timeout(600)
-    go("play", 1500)
+    go("view/play", 1500)
     kept = page.evaluate("async () => ((await (await fetch('/api/settings')).json()).ui.pages || []).length")
     check("a Settings reset keeps every page", kept == before and before == 5, f"{kept} of {before}")
 
     # 8. Leaving a page leaves nothing behind: as many window listeners and observers
     #    after ten round trips through the four-pane page as before them.
-    go("play", 1800)
+    go("view/play", 1800)
     base = page.evaluate(HOOKED)
     for _ in range(10):
         go(f"page/{everything}", 1400)
-        go("play", 900)
+        go("view/play", 900)
     page.wait_for_timeout(800)
     after = page.evaluate(HOOKED)
     check("ten visits to a four-pane page leak no resize listener and no observer",
@@ -2279,10 +2376,10 @@ def nav_checks(browser, port: int, errs: list[str]) -> list[str]:
         page.wait_for_timeout(wait)
 
     print("\nthe nav: open on hover, pinned, page icons, the right-click menu; the builder's foot; Stats on a page")
-    page.goto(f"http://127.0.0.1:{port}/#play", wait_until="networkidle")
+    page.goto(f"http://127.0.0.1:{port}/#view/play", wait_until="networkidle")
     # The tour put away again: the Settings reset in the section before brought it back.
     page.evaluate("""() => fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ui: { tour_seen: true } }) })""")
+      body: JSON.stringify({ ui: { tour_seen: true, nav_pinned: false, detail: 'full' } }) })""")
     page.reload(wait_until="networkidle")
     page.wait_for_timeout(1600)
     saved_pages =page.evaluate("async () => (await (await fetch('/api/settings')).json()).ui.pages || []")
@@ -2323,9 +2420,9 @@ def nav_checks(browser, port: int, errs: list[str]) -> list[str]:
     page.evaluate("document.activeElement?.blur?.()")
     page.keyboard.press("2")
     page.wait_for_timeout(1500)
-    check("...the number keys still change tab", page.evaluate("location.hash") == "#practice")
+    check("...the number keys still change tab (2 is Learn)", page.evaluate("location.hash") == "#learn")
     # Keyboard focus opens it as the pointer does; a click on a tab leaves no focus that holds it.
-    page.evaluate("document.querySelector('#nav .nav__item[data-view=\"tools\"]').focus({ focusVisible: true })")
+    page.evaluate("document.querySelector('#nav .nav__item[data-view=\"create\"]').focus({ focusVisible: true })")
     page.keyboard.press("Shift+Tab")
     page.keyboard.press("Tab")
     page.wait_for_timeout(200)
@@ -2553,8 +2650,8 @@ def nav_checks(browser, port: int, errs: list[str]) -> list[str]:
     page.wait_for_timeout(1200)
     gone = page.evaluate("""async (id) => ({ nav: !!document.querySelector(`#nav-pages [data-page="${id}"]`),
       saved: (await (await fetch('/api/settings')).json()).ui.pages.some((p) => p.id === id), hash: location.hash })""", pid)
-    check("...Delete asks in the menu first, then the page is gone, saved gone, and you are back on Play",
-          asking and still and not gone["nav"] and not gone["saved"] and gone["hash"] == "#play", str(gone))
+    check("...Delete asks in the menu first, then the page is gone, saved gone, and you are back on Home",
+          asking and still and not gone["nav"] and not gone["saved"] and gone["hash"] == "#home", str(gone))
     page.close()
 
     # 7. Touch, wider than 720px: no hover, so a first tap on the folded strip opens it
@@ -2562,15 +2659,15 @@ def nav_checks(browser, port: int, errs: list[str]) -> list[str]:
     ctx = browser.new_context(viewport={"width": 1280, "height": 800}, has_touch=True)
     tp = ctx.new_page()
     tp.on("pageerror", lambda e: errs.append(str(e)))
-    tp.goto(f"http://127.0.0.1:{port}/#play", wait_until="networkidle")
+    tp.goto(f"http://127.0.0.1:{port}/#view/play", wait_until="networkidle")
     tp.wait_for_timeout(1600)
-    tp.tap("#nav .nav__item[data-view='tools']")
+    tp.tap("#nav .nav__item[data-view='create']")
     tp.wait_for_timeout(300)
     first = tp.evaluate("() => ({ open: document.body.classList.contains('is-navopen'), hash: location.hash })")
-    tp.tap("#nav .nav__item[data-view='tools']")
+    tp.tap("#nav .nav__item[data-view='create']")
     tp.wait_for_timeout(600)
     second = tp.evaluate("() => ({ open: document.body.classList.contains('is-navopen'), hash: location.hash })")
-    tp.tap("#nav .nav__item[data-view='stats']")
+    tp.tap("#nav .nav__item[data-view='progress']")
     tp.wait_for_timeout(300)
     third = tp.evaluate("document.body.classList.contains('is-navopen')")
     tp.tap("#stage", position={"x": 600, "y": 300})
@@ -2578,8 +2675,8 @@ def nav_checks(browser, port: int, errs: list[str]) -> list[str]:
     away = tp.evaluate("() => ({ open: document.body.classList.contains('is-navopen'), hash: location.hash })")
     check("touch @1280: a first tap on the folded nav opens it and stays put, the next tap goes and folds it, "
           "and a tap off the open nav folds it",
-          first == {"open": True, "hash": "#play"} and second == {"open": False, "hash": "#tools"}
-          and third and away == {"open": False, "hash": "#tools"}, f"{first} {second} {third} {away}")
+          first == {"open": True, "hash": "#view/play"} and second == {"open": False, "hash": "#create"}
+          and third and away == {"open": False, "hash": "#create"}, f"{first} {second} {third} {away}")
     ctx.close()
     return fails
 
@@ -2853,9 +2950,9 @@ def migrate_checks(page, check) -> None:
         page.evaluate(f"location.hash = '{hash_}'")
         page.wait_for_timeout(2200)
 
-    go("read")
+    go("view/read")
     read = page.evaluate(RS_ROWS, "#stage > .grid")
-    go("tools")
+    go("view/tools")
     tools = page.evaluate(RS_ROWS, "#stage > .grid")
     old_read = {"this-run": 5, "exercise-setup": 7}
     old_tools = {"touch-response": 4, "pedal": 8}
@@ -2868,18 +2965,18 @@ def migrate_checks(page, check) -> None:
       headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ui: { layout } }) })""", seeded)
     page.reload(wait_until="networkidle")
     page.wait_for_timeout(1600)
-    go("read")
+    go("view/read")
     got = page.evaluate(RS_ROWS, "#stage > .grid")
     check("a saved Read layout with 0.15's 5 and 7 takes the widths its view authors now",
           len(read) >= 3 and got == read, f"authored {read}, after a save {got}")
-    go("tools")
+    go("view/tools")
     got = page.evaluate(RS_ROWS, "#stage > .grid")
     brick = {4: 3, 8: 6}
     want = [[i, f"col-{brick.get(old_tools.get(i), 12)}", i in old_tools] for i, _, _ in reversed(tools)]
     check("a 0.15 Tools layout (a third, two thirds, sized) keeps its order: 4 -> 3, 8 -> 6, still sized",
           len(tools) >= 3 and got == want, f"want {want}, got {got}")
 
-    go("stats")
+    go("view/stats")
     stats = page.evaluate(RS_ROWS, "#stage > .grid")
     fresh = {"tools": tools, "stats": stats}
     seeded = {v: [{"id": i, "span": OLD_015.get(i, int(c[4:]))} for i, c, _ in rows] for v, rows in fresh.items()}
@@ -2888,13 +2985,13 @@ def migrate_checks(page, check) -> None:
     page.reload(wait_until="networkidle")
     page.wait_for_timeout(1600)
     for v, rows in fresh.items():
-        go(v)
+        go(f"view/{v}")
         got = page.evaluate(RS_ROWS, "#stage > .grid")
         drawn = page.evaluate(RS_DRAWN, "#stage > .grid")
         odd = [f"{i} {g}" for i, g in drawn if g and int(g.split()[-1]) not in RS_SPANS]
         check(f"a 0.15 {v} layout nobody sized (0.15's authored widths) takes today's widths, all bricks",
               len(rows) >= 2 and got == rows and not odd, f"authored {rows}, got {got}, drawn {drawn}")
-    go("tools")
+    go("view/tools")
     drawn = dict(page.evaluate(RS_DRAWN, "#stage > .grid"))
     check("that Tools draws Touch response and Pedal as span 6 + span 6, never 3 + 9",
           drawn.get("touch-response") == "span 6" and drawn.get("pedal") == "span 6", str(drawn))
@@ -2944,7 +3041,7 @@ def resize_checks(browser, port: int, errs: list[str]) -> list[str]:
             for k, s in starters.items() if s["panes"]]
     page.evaluate("""(list) => fetch('/api/settings', { method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ui: { pages: list, tour_seen: true } }) })""", made)
+      body: JSON.stringify({ ui: { pages: list, tour_seen: true, nav_pinned: false, detail: 'full' } }) })""", made)
     page.reload(wait_until="networkidle")
     page.wait_for_timeout(1600)
     migrate_checks(page, check)
@@ -2976,7 +3073,7 @@ def resize_checks(browser, port: int, errs: list[str]) -> list[str]:
     titles = {p["slug"]: p["title"] for p in panels}
     off = []
     for view in ("play", "practice", "layers", "tools", "stats"):
-        go(view)
+        go(f"view/{view}")
         for slug, w in page.evaluate(RS_MIN):
             want = registry.get(slug)
             if want is None or not w <= want <= w + 30:
@@ -3082,7 +3179,7 @@ def folding_checks(browser, port: int, errs: list[str]) -> list[str]:
     page.goto(f"http://127.0.0.1:{port}/", wait_until="networkidle")
     page.wait_for_timeout(1500)
     page.evaluate("""() => fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ui: { layout: { practice: [] }, tour_seen: true } }) })""")
+      body: JSON.stringify({ ui: { layout: { practice: [] }, tour_seen: true, nav_pinned: false, detail: 'full' } }) })""")
     page.reload(wait_until="networkidle")
     page.wait_for_timeout(1500)
     for w, h in RESIZE_SIZES:
@@ -3116,7 +3213,7 @@ def folding_checks(browser, port: int, errs: list[str]) -> list[str]:
 
     # Exercises: a panel with a handle, dragged above Songs by its header, and still one
     # (with its handle) through a run and back.
-    go("practice", 2400)
+    go("view/practice", 2400)
     order = page.evaluate(FOLD_ORDER)
     grip = "#ex-host .mod__head > .mod__grip"
     check("Exercises is a managed panel with arrows", "exercises" in order
@@ -3150,7 +3247,7 @@ def folding_checks(browser, port: int, errs: list[str]) -> list[str]:
     # the run takes the whole row, its Setup no long column, and Back gives the size back.
     for w, h in RESIZE_SIZES:
         page.set_viewport_size({"width": w, "height": h})
-        go("practice", 2400)
+        go("view/practice", 2400)
         for want in (6, 3):                   # 12 -> 6, then 6 -> 3: one click each
             page.evaluate(RS_HOVER, ["#stage > .grid", "exercises"])
             page.evaluate(RS_CLICK, ["#stage > .grid", "exercises", 1])
@@ -3186,7 +3283,7 @@ def folding_checks(browser, port: int, errs: list[str]) -> list[str]:
             for k, s in starters.items() if s["panes"]]
     page.evaluate("""(list) => fetch('/api/settings', { method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ui: { pages: list, tour_seen: true } }) })""", made)
+      body: JSON.stringify({ ui: { pages: list, tour_seen: true, nav_pinned: false, detail: 'full' } }) })""", made)
     page.reload(wait_until="networkidle")
     page.wait_for_timeout(1600)
     page.set_viewport_size({"width": 1920, "height": 1080})
@@ -3269,7 +3366,7 @@ def main() -> int:
                 page.goto(f"http://127.0.0.1:{port}/", wait_until="networkidle")
                 page.wait_for_timeout(1600)
                 print(f"\n{width}x{height}")
-                for view in VIEWS:
+                for view in VIEWS + TABS:
                     page.evaluate(f"location.hash = '{view}'")
                     # Views load asynchronously; the packing happens after the fill.
                     page.wait_for_timeout(2200)
@@ -3290,6 +3387,7 @@ def main() -> int:
                         print(f"  [PASS] {view:<9} {a['n']:>2} panels, no overlap, "
                               f"no gaps, nothing stringified")
                 page.close()
+            fails.extend(tabs_checks(browser, port, errs))
             fails.extend(jam_checks(browser, port, errs))
             fails.extend(jam_fit_checks(browser, port, errs))
             fails.extend(transport_checks(browser, port, errs))

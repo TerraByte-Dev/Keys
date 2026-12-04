@@ -40,7 +40,8 @@ SILENT_CONFIG = {
     # counts voices, so what the UI shows is what it would show for real.
     "audio": {"gain": 0.0},
     # A tutorial nobody asked for, over the thing being measured.
-    "ui": {"tour_seen": True},
+    # The nav folded (what ui_check's nav section measures) and every panel shown.
+    "ui": {"tour_seen": True, "nav_pinned": False, "detail": "full"},
 }
 
 

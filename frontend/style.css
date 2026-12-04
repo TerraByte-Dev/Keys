@@ -1518,6 +1518,24 @@ body.is-rearranging { user-select: none; }
    equal-specificity tie-break and silently do nothing. */
 .dock .keys-kb { width: 100%; height: 100%; }
 
+/* Note names on the dock, readable at a glance: bigger, bold, and dark on the white keys
+   and light on the black ones -- the themes' --key-label greys were made to recede, and
+   here the name is the point. Sizes are in viewBox units (a white key is 24 wide). */
+.dock .keys-kb .key-label {
+  font-size: 12px;
+  font-weight: 700;
+  fill: color-mix(in oklab, var(--key-black, #16171b) 82%, var(--key-white, #f2f2ef));
+}
+.dock .keys-kb .key-label--black {
+  font-size: 9px;
+  fill: color-mix(in oklab, var(--key-white, #f2f2ef) 88%, var(--key-black, #16171b));
+  /* A dark halo keeps the light name readable on a lit (scale, held) black key too. */
+  paint-order: stroke;
+  stroke: var(--key-black, #16171b);
+  stroke-width: 2.2px;
+  stroke-linejoin: round;
+}
+
 /* ── controls ───────────────────────────────────────────────────────────── */
 .btn {
   font-family: var(--font-panel);
@@ -3950,3 +3968,77 @@ body:not(.is-focusing) .page__pane .jam__opts { flex: none; }
   .calx__fit::-webkit-scrollbar { height: 4px; }
   .calx__fit::-webkit-scrollbar-thumb { background: var(--panel-4); border-radius: 2px; }
 }
+
+/* ── 0.17: tabs by what you came to do ─────────────────────────────────────
+   A tab is one or more views stacked down the stage (tabs.js). Card to card is the
+   14px it is inside a grid, across the seam between two views as well. */
+.tab { min-width: 0; }
+.tab__pane { min-width: 0; }
+.tab__pane + .tab__pane { margin-top: 14px; }
+.tab__pane:has(> .grid--packed:last-child) + .tab__pane { margin-top: 0; }
+.tab__pane:not(:has(.grid > :not(.is-unpicked))) { display: none; }
+.tab__foot {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  margin-top: 4px; padding: 10px 14px;
+  font-size: 12px; color: var(--ink-faint);
+  border: 1px dashed var(--hairline); border-radius: var(--radius);
+}
+.tab__foot[hidden] { display: none; }
+
+/* The metronome in the rail: tempo always readable, and the beat on it while it runs. */
+.railmetro {
+  display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px;
+  color: var(--ink-dim); background: var(--panel-2);
+  border: 1px solid var(--hairline); border-radius: 999px; cursor: pointer;
+  transition: color .15s var(--ease), border-color .15s var(--ease), box-shadow .15s var(--ease);
+}
+.railmetro:hover { color: var(--ink); border-color: var(--hairline-hi); }
+.railmetro__bpm { font-family: var(--font-mono); font-size: 12px; color: var(--ink); min-width: 3ch; text-align: right; font-variant-numeric: tabular-nums; }
+.railmetro__unit { font-size: 10.5px; color: var(--ink-faint); }
+.railmetro.is-on { color: var(--amber); border-color: var(--amber-deep); }
+.railmetro.is-on .railmetro__bpm { color: var(--amber); }
+.railmetro.is-tick { animation: railmetro-tick .22s var(--ease); }
+.railmetro.is-tick.is-down { animation-name: railmetro-down; }
+@keyframes railmetro-tick { from { box-shadow: 0 0 0 2px var(--amber-deep); } to { box-shadow: none; } }
+@keyframes railmetro-down { from { box-shadow: 0 0 0 3px var(--amber), 0 0 10px var(--amber); } to { box-shadow: none; } }
+
+.detailseg .seg__btn { height: 26px; min-height: 26px; padding: 0 10px; font-size: 11.5px; }
+html.is-titlebar .railmetro,
+html.is-titlebar .detailseg { app-region: no-drag; -webkit-app-region: no-drag; }
+html.is-titlebar .railmetro { height: 24px; }
+html.is-titlebar .detailseg .seg__btn { height: 22px; min-height: 22px; }
+@media (max-width: 1100px) { .railmetro__unit { display: none; } }
+@media (max-width: 860px) { .detailseg { display: none; } }
+
+.nav__rule--home { margin: 4px 0; }
+
+/* ── Home ─────────────────────────────────────────────────────────────────── */
+.home { max-width: 1100px; margin: 0 auto; padding: 28px 8px 20px; display: flex; flex-direction: column; gap: 22px; }
+.home__title { margin: 0; font-size: 26px; font-weight: 700; color: var(--ink); letter-spacing: -.01em; }
+.home__sub { margin: 6px 0 0; font-size: 13.5px; color: var(--ink-dim); }
+.home__doors { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+@media (max-width: 900px) { .home__doors { grid-template-columns: 1fr; } }
+.home__door {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 8px; text-align: left;
+  padding: 20px 20px 18px; min-height: 230px;
+  color: var(--ink); background: var(--panel-0);
+  border: 1px solid var(--hairline); border-radius: var(--radius-lg);
+  cursor: pointer; font: inherit;
+  transition: border-color .15s var(--ease), transform .15s var(--ease), box-shadow .15s var(--ease);
+}
+.home__door:hover, .home__door:focus-visible {
+  border-color: var(--amber); transform: translateY(-2px);
+  box-shadow: 0 6px 24px -12px var(--amber);
+}
+.home__icon { width: 34px; height: 34px; color: var(--amber); }
+.home__icon svg { width: 100%; height: 100%; }
+.home__who { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: var(--ink-faint); margin-top: 6px; }
+.home__dtitle { font-size: 19px; font-weight: 700; }
+.home__line { font-size: 13px; line-height: 1.5; color: var(--ink-dim); flex: 1; }
+.home__goto { font-size: 12.5px; font-weight: 600; color: var(--amber); }
+.home__more { display: flex; flex-wrap: wrap; gap: 8px; }
+.home__start { font-size: 12.5px; color: var(--ink-dim); }
+/* The rail holds two more controls since 0.17: a lamp's value never wraps onto two lines,
+   and in a narrow window the lamps give up their values before anything else moves. */
+.lamp__value { white-space: nowrap; }
+@media (max-width: 1240px) { .lamp__value { display: none; } .lamp { padding: 0 9px; } }

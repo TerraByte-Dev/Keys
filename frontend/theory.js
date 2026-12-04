@@ -14,6 +14,7 @@
  * mode table; there is one in music.py and a second one here would drift. */
 
 import { createKeyboard } from './keyboard.js';
+import { dockScale } from './dockscale.js';
 import { $, api, h, mod, toast } from './ui.js';
 
 /* Two octaves from middle C, plus the closing note. Deliberately NOT the player's own
@@ -28,6 +29,7 @@ export function createTheory() {
   let dock = null;                  // the docked keyboard, so you see it where you play
   let onKeys = true;                // whether the dock gets it too (paintDock)
   let kind = 'scale';
+  let touched = false;              // whether you have picked anything yet (paintDock)
   const pick = { root: 'C', mode: 'major', quality: '', octaves: 1, hand: 'R', inversion: 0 };
 
   const el = h('div.col-12', null, mod('Chords & scales', 'count the gaps, not the notes',
@@ -51,7 +53,7 @@ export function createTheory() {
     h('div.th__foot', null,
       h('button.btn.btn--lg', { id: 'th-hear' }, 'Hear it'),
       h('button.btn', {
-        id: 'th-dock', onclick: () => setOnKeys(!onKeys),
+        id: 'th-dock', onclick: () => setOnKeys(!onKeys, true),
         title: 'Light it on the keyboard below, in every octave. Off to begin with on a page, '
           + 'where Jam lights the keys and this would cover them in a scale of its own.',
       }, 'Show on keys'),
@@ -64,6 +66,7 @@ export function createTheory() {
 
   /* ---- data ---- */
   async function refresh() {
+    if (plan) touched = true;        // every refresh after the first is something you picked
     try {
       plan = kind === 'scale'
         ? await api.get(`/api/theory/scale?key=${enc(pick.root)}&mode=${pick.mode}`
@@ -101,21 +104,33 @@ export function createTheory() {
      one octave from middle C answered a different question. The small board stays the
      diagram of the shape; this is the map. Its own highlight owner, so the touch keys
      and Play's scale highlighter on the same dock neither wipe it nor are wiped. */
+  /* A scale you PICKED goes to dockScale instead of this panel's own owner, so it stays
+     lit when you leave Learn (dockscale.js). The one this panel opens on is not a pick:
+     it lights the dock only while you are here, and not over a scale you already chose. */
   let painted = '';
   function paintDock() {
     if (!dock || !plan) return;
+    painted = `${dock.low}:${dock.high}`;
+    if (onKeys && touched && plan.kind === 'scale') {
+      dockScale.set(dock, plan.pcs, plan.title, 'theory');
+      dock.setHighlight([], 'theory');
+      return;
+    }
     const pcs = new Set(plan.pcs);
     const keys = [];
-    if (onKeys) for (let n = dock.low; n <= dock.high; n++) if (pcs.has(n % 12)) keys.push(n);
+    const show = onKeys && (touched || plan.kind !== 'scale' || !dockScale.get());
+    if (show) for (let n = dock.low; n <= dock.high; n++) if (pcs.has(n % 12)) keys.push(n);
     dock.setHighlight(keys, 'theory');
-    painted = `${dock.low}:${dock.high}`;
   }
 
   /* On the Tools tab the dock shows it from the start: that is what the panel is for.
      On a page it waits to be asked. A page is where this sits beside Jam, and C major
      (where it opens) painted over the whole dock buried Jam's own lights under it. */
-  function setOnKeys(on) {
+  function setOnKeys(on, byHand = false) {
     onKeys = on;
+    if (byHand) touched = true;      // pressing Show on keys is choosing this scale
+    // Only pressing it off takes back a scale this panel left lit -- not mounting again.
+    if (byHand && !on && dockScale.get()?.source === 'theory') dockScale.clear(dock);
     $('#th-dock')?.classList.toggle('is-on', on);
     paintDock();
   }
@@ -295,7 +310,8 @@ export function createTheory() {
 
     async init(ctx) {
       dock = ctx?.kb || null;
-      setOnKeys(!ctx?.panels);
+      // Lit when you come back to a scale you left lit from here, so the button can turn it off.
+      setOnKeys(!ctx?.panels || dockScale.get()?.source === 'theory');
       kb = createKeyboard($('#th-board'), {
         low: LOW,
         high: HIGH,

@@ -289,7 +289,12 @@ DEFAULTS: dict[str, Any] = {
     "ui": {"key_signature": "C", "theme": "midnight", "show_note_names": True,
            "tour_seen": False, "roll": False, "roll_speed": 100,
            "ghost_wait": True, "ghost_hands": "both",
-           "update_check_on_launch": True},
+           "update_check_on_launch": True,
+           # 0.17: launch on Home ("home") or the tab you left ("last"); last_tab is
+           # that tab. detail is unset until you pick, so Home's first door can choose.
+           "start_on": "home", "last_tab": None,
+           # The nav opens with its labels; Keep open in the nav folds it to icons.
+           "nav_pinned": True},
     # Keyboard shortcuts, action id -> key. Empty means "whatever app.js ships",
     # which is where the defaults actually live -- duplicating them here would give
     # the app two answers to the same question.

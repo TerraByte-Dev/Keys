@@ -10,6 +10,7 @@
 import { $, api, h, knob, info, mod, paint, shortLabel, slider, stat, toast } from '../ui.js';
 import { instrument } from '../app.js';
 import { createLoopStation } from '../loopstation.js';
+import { dockScale } from '../dockscale.js';
 
 const MODES = {
   major: [0, 2, 4, 5, 7, 9, 11],
@@ -33,7 +34,11 @@ let instruments = [];
 let instrumentsSf = '';   // which SoundFont /api/instruments enumerated
 let filter = '';
 let family = '';          // '' = every family
-let scaleOn = false;
+/* The scale highlighter's choice. Lit or not lives in dockScale, so it outlives this view;
+   the root and mode are kept here so coming back to Play shows what is lit. */
+const scalePick = { root: 'C', mode: 'major' };
+const scaleOn = () => dockScale.get()?.source === 'play';
+let offScale = null;
 /* Which shelf the Instruments panel is showing. Module-scoped so leaving Play and
    coming back does not throw away the choice, the same reason `filter` is. */
 let shelf = 'instruments';
@@ -165,18 +170,25 @@ export default {
       // space beside it; here it fills the gap under Effects instead.
       h('div.col-6', null, mod('Scale highlighter', null,
         h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' } },
-          h('select', { id: 'scale-root', onchange: () => paintScale(ctx) },
-            Object.keys(ROOT_PC).map((k) => h('option', { value: k }, k))),
-          h('select', { id: 'scale-mode', onchange: () => paintScale(ctx) },
+          h('select', { id: 'scale-root', onchange: (e) => {
+            scalePick.root = e.target.value;
+            if (scaleOn()) paintScale(ctx);
+          } },
+            Object.keys(ROOT_PC).map((k) =>
+              h('option', { value: k, selected: k === scalePick.root }, k))),
+          h('select', { id: 'scale-mode', onchange: (e) => {
+            scalePick.mode = e.target.value;
+            if (scaleOn()) paintScale(ctx);
+          } },
             Object.keys(MODES).map((m) =>
-              h('option', { value: m }, m.replace(/_/g, ' '))))),
+              h('option', { value: m, selected: m === scalePick.mode }, m.replace(/_/g, ' '))))),
         h('div.btnrow', { style: { marginTop: '10px' } },
-          h('button.btn', {
+          h(scaleOn() ? 'button.btn.is-on' : 'button.btn', {
             id: 'scale-toggle',
-            onclick: (e) => {
-              scaleOn = !scaleOn;
-              e.target.classList.toggle('is-on', scaleOn);
-              paintScale(ctx);
+            title: 'Stays lit on the keyboard below when you change tabs, until you turn it off.',
+            onclick: () => {
+              if (scaleOn()) dockScale.clear(ctx.kb);
+              else paintScale(ctx);
             },
           }, 'Show on keys'),
           h('button.btn', {
@@ -193,7 +205,8 @@ export default {
           }, 'Labels: ' + labelMode)),
         info(
           'Highlighted keys are the scale. They do not change what sounds — ',
-          'this is a reading aid, not a lock.'))),
+          'this is a reading aid, not a lock. It stays on the keyboard when you ',
+          'change tabs, until you turn it off.'))),
 
       h('div.col-3', null, mod('Tempo', null,
         h('div', { style: { display: 'flex', alignItems: 'baseline' } },
@@ -284,7 +297,8 @@ export default {
     // not show "Damper / A0-C8" for a second before the first status frame corrects it.
 
     const root0 = ctx.keySignature();
-    if (ROOT_PC[root0] !== undefined) $('#scale-root').value = root0;
+    // Seeds from your reading key -- unless a scale of yours is lit, which it must match.
+    if (!scaleOn() && ROOT_PC[root0] !== undefined) $('#scale-root').value = scalePick.root = root0;
 
     try {
       const res = await api.get('/api/instruments');
@@ -308,13 +322,15 @@ export default {
     // it first meant that reloading the page with a loop already recorded produced
     // rows with no instrument dropdown, which then stayed that way until the layer set
     // itself changed.
+    // Learn's Chords & scales can take the dock's scale over; the toggle follows.
+    offScale?.();
+    offScale = dockScale.onChange(() => $('#scale-toggle')?.classList.toggle('is-on', scaleOn()));
+
     await station.init();
   },
 
   status(s, ctx) {
     paintMetronome(s);
-    // setRange rebuilt the dock and dropped the scale with it; put it back this beat.
-    if (scaleOn && scaleRange !== `${ctx.kb.low}:${ctx.kb.high}`) paintScale(ctx);
     station?.status(s, ctx);
     if (!s.engine) return;
     // Each block guards itself, and the early return above tests s.engine rather than a
@@ -335,10 +351,9 @@ export default {
 
   unmount(ctx) {
     lastBeat = -1;
-    // Inside a page this view can be remounted while the others stay up, so it takes
-    // back only its own highlight; the router's clear covers a real tab change.
-    if (scaleOn) ctx?.kb?.setHighlight([], 'scale');
-    scaleOn = false;
+    // The scale is NOT taken back: it stays lit on the dock until turned off (dockscale.js).
+    offScale?.();
+    offScale = null;
     // destroy() holds the only cancelAnimationFrame in loopstation.js, and its tick()
     // re-arms the next frame BEFORE its own empty-loop guard -- so without this the
     // rAF chain outlives the view, pinning ctx and a detached subtree, once per
@@ -348,7 +363,7 @@ export default {
   },
 };
 
-let labelMode = 'c-only';
+let labelMode = 'all';   // the dock is created with every key named (app.js)
 
 /* ── pedal ────────────────────────────────────────────────────────────────── */
 /* Guarded against paint-after-unmount: status() fires once a second and can arrive
@@ -651,8 +666,6 @@ function audition() {
     .catch(() => {});
 }
 
-let scaleRange = '';     // the dock range the scale was last painted over
-
 /* The four keys that set Touch Sensitivity on a Yamaha P-45 / P-71.
  *
  * Yamaha's manual calls them A2/A#2/B2/C3, but its octave numbering runs one below
@@ -662,15 +675,13 @@ let scaleRange = '';     // the dock range the scale was last painted over
  * which is exactly why this highlights them on the real keyboard instead of describing
  * them in words. */
 function paintScale(ctx) {
-  if (!scaleOn) { ctx.kb.setHighlight([], 'scale'); return; }
-  const root = ROOT_PC[$('#scale-root').value] ?? 0;
-  const steps = MODES[$('#scale-mode').value] || MODES.major;
-  const pcs = new Set(steps.map((s) => (root + s) % 12));
-  const notes = [];
-  const { low, high } = ctx.kb;     // the dock as drawn, which is what gets lit
-  for (let n = low; n <= high; n++) if (pcs.has(n % 12)) notes.push(n);
-  ctx.kb.setHighlight(notes, 'scale');
-  scaleRange = `${low}:${high}`;
+  scalePick.root = $('#scale-root')?.value || scalePick.root;
+  scalePick.mode = $('#scale-mode')?.value || scalePick.mode;
+  const root = ROOT_PC[scalePick.root] ?? 0;
+  const steps = MODES[scalePick.mode] || MODES.major;
+  // By pitch class, so the keyboard keeps it through a range change with Play unmounted.
+  dockScale.set(ctx.kb, steps.map((s) => (root + s) % 12),
+    `${scalePick.root} ${scalePick.mode.replace(/_/g, ' ')}`, 'play');
 }
 
 function renderBeats(n) {
