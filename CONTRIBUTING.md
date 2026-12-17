@@ -30,8 +30,8 @@ SoundFont at `soundfonts/GeneralUser-GS.sf2`. Node is optional and only used by 
 
 ## Before you open a PR
 
-Run the suite locally. It is twenty-one scripts and needs no test runner. Sixteen of them need nothing plugged
-in and no browser, and carry 1,193 assertions between them (`midi_check` adds more if it finds a MIDI corpus);
+Run the suite locally. It is twenty-three scripts and needs no test runner. Eighteen of them need nothing plugged
+in and no browser, and carry 1,249 assertions between them (`midi_check` adds more if it finds a MIDI corpus);
 `ui_check` drives a real browser through Playwright, 170 assertions in about six minutes; and the last four want
 the audio device:
 
@@ -52,6 +52,8 @@ the audio device:
 .venv\Scripts\python tools\security_check.py    # the localhost guard and the file-name rules
 .venv\Scripts\python tools\midi_ports_check.py  # MIDI port binding, against a simulated two-port controller
 .venv\Scripts\python tools\frontend_check.py    # ES module syntax + asset wiring
+.venv\Scripts\python tools\titlebar_check.py    # the desktop window's title bar and its js_api surface
+.venv\Scripts\python tools\arranger_check.py    # the 49-key arranger, on an original four-bar example
 .venv\Scripts\python tools\ui_check.py          # every tab, Jam, the transport and pages, in a real browser
 .venv\Scripts\python tools\audio_check.py       # the device, the buffer, and the port FluidSynth must not steal
 .venv\Scripts\python tools\engine_check.py      # zones, presets, drum banks, metronome timing
