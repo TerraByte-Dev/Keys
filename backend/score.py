@@ -38,6 +38,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable
 
+from . import tempo as tempo_mod
+
 # Semitones above C for each letter, and the sharp/flat spelling tables. Deliberately
 # not imported from music.py: that module is on the 60 Hz hot path and promises pure
 # theory, and a file parser has no business adding an import edge to it.
@@ -60,12 +62,13 @@ class Note:
     voice: int
     staff: int              # 1 is the upper staff, usually the right hand
     measure: int
+    velocity: int = 0       # 1-127 as written, 0 when the file does not say
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "onset": round(self.onset, 6), "duration": round(self.duration, 6),
             "midi": self.midi, "name": self.name, "voice": self.voice,
-            "staff": self.staff, "measure": self.measure,
+            "staff": self.staff, "measure": self.measure, "velocity": self.velocity,
         }
 
 
@@ -90,6 +93,9 @@ class Score:
     notes: list[Note] = field(default_factory=list)
     measures: list[Measure] = field(default_factory=list)
     tempo: float = 0.0                       # quarter notes per minute, 0 if unmarked
+    # Every tempo the file wrote, as (quarter note, bpm). Empty for a piece that keeps
+    # one tempo throughout, which is most of them.
+    tempos: list[tuple[float, float]] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
     @property
@@ -99,7 +105,8 @@ class Score:
     def to_dict(self) -> dict[str, Any]:
         return {
             "title": self.title, "composer": self.composer, "parts": self.parts,
-            "tempo": self.tempo, "quarters": round(self.quarters, 6),
+            "tempo": self.tempo, "tempos": [list(t) for t in self.tempos],
+            "quarters": round(self.quarters, 6),
             "measures": [m.to_dict() for m in self.measures],
             "notes": [n.to_dict() for n in self.notes],
             "warnings": self.warnings,
@@ -186,6 +193,9 @@ def parse(data: bytes, name: str = "") -> Score:
     notes.sort(key=lambda n: (n.onset, n.staff, n.midi))
     score.notes = notes
     score.measures = [seen_measures[k] for k in sorted(seen_measures)]
+    marks = tempo_mod.clean(score.tempos, score.quarters)
+    score.tempo = tempo_mod.main(marks, notes[0].onset if notes else 0.0, score.quarters)
+    score.tempos = marks if len(marks) > 1 else []
     if not notes:
         score.warnings.append("no notes found -- is this an empty score?")
     return score
@@ -222,19 +232,11 @@ def _parse_part(part: ET.Element, measures: dict[int, Measure], score: Score) ->
                 continue
 
             if tag == "direction":
-                sound = node.find("sound")
-                if sound is not None and sound.get("tempo"):
-                    try:
-                        score.tempo = score.tempo or float(sound.get("tempo"))
-                    except ValueError:
-                        pass
+                _tempo_mark(node.find("sound"), node, cursor, divisions, score)
                 continue
 
-            if tag == "sound" and node.get("tempo") and not score.tempo:
-                try:
-                    score.tempo = float(node.get("tempo"))
-                except ValueError:
-                    pass
+            if tag == "sound":
+                _tempo_mark(node, node, cursor, divisions, score)
                 continue
 
             if tag == "backup":
@@ -297,7 +299,7 @@ def _parse_part(part: ET.Element, measures: dict[int, Measure], score: Score) ->
                 note = Note(
                     onset=start, duration=dur, midi=max(0, min(127, midi)),
                     name=f"{step}{_ALTER_STR.get(alter, '')}{octave}",
-                    voice=voice, staff=staff, measure=number,
+                    voice=voice, staff=staff, measure=number, velocity=_velocity(node),
                 )
                 out.append(note)
                 if "start" in ties:
@@ -319,6 +321,27 @@ def _parse_part(part: ET.Element, measures: dict[int, Measure], score: Score) ->
             part_onset += beats * 4.0 / beat_type
 
     return out
+
+
+def _velocity(node: ET.Element) -> int:
+    """<note dynamics="...">: a percentage of forte, which MusicXML puts at velocity 90."""
+    try:
+        pct = float(node.get("dynamics") or 0)
+    except ValueError:
+        return 0
+    return max(1, min(127, round(pct * 0.9))) if pct > 0 else 0
+
+
+def _tempo_mark(sound: ET.Element | None, holder: ET.Element, cursor: float,
+                divisions: float, score: Score) -> None:
+    """Note a <sound tempo>, where its <offset> puts it rather than where it is written."""
+    if sound is None or not sound.get("tempo"):
+        return
+    try:
+        bpm = float(sound.get("tempo") or 0)
+    except ValueError:
+        return
+    score.tempos.append((cursor + _num(holder, "offset") / divisions, bpm))
 
 
 def _chord_start(out: list[Note], cursor: float) -> float:

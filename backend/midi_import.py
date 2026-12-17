@@ -42,6 +42,7 @@ from typing import Any
 from xml.sax.saxutils import escape
 
 from . import music
+from . import tempo as tempo_mod
 
 # Note type names by how many quarter notes they last.
 _TYPES: tuple[tuple[float, str], ...] = (
@@ -72,6 +73,7 @@ class _Ev:
     voice: int = 1
     chord: bool = False
     spell: tuple[str, int, int] | None = None   # set for notes outside the key
+    vel: int = 0                                # how hard it was struck; 0 is "not said"
 
 
 @dataclass
@@ -92,6 +94,7 @@ class _Doc:
     beat_type: int = 4
     tempo: float = 100.0
     tempo_marked: bool = False      # the file carried a Set Tempo event
+    tempos: list[tuple[float, float]] = field(default_factory=list)   # (quarter, bpm)
     name: str = ""
     events: list[_Ev] = field(default_factory=list)
     snapped: int = 0
@@ -138,12 +141,12 @@ def _read(data: bytes) -> _Doc:
     doc = _Doc(ppq=ppq)
     # Track -> staff, assigned over the tracks that actually carry notes, so a
     # leading control track does not consume staff 1.
-    sounding: list[list[tuple[int, int, int]]] = []      # per track: (tick, midi, ...)
+    sounding: list[list[tuple[int, int, int, int]]] = []    # per track: (tick, dur, midi, vel)
 
     for trk in tracks:
         i, now, running = 0, 0, 0
-        open_notes: dict[int, int] = {}
-        found: list[tuple[int, int, int]] = []
+        open_notes: dict[int, tuple[int, int]] = {}
+        found: list[tuple[int, int, int, int]] = []
         while i < len(trk):
             delta, i = _varlen(trk, i)
             now += delta
@@ -162,10 +165,8 @@ def _read(data: bytes) -> _Doc:
                     doc.beat_type = 1 << payload[1] if payload[1] < 8 else 4
                 elif typ == 0x51 and len(payload) >= 3:
                     usec = (payload[0] << 16) | (payload[1] << 8) | payload[2]
-                    # The FIRST tempo, not the last: one number has to stand for the
-                    # whole piece, and a closing ritardando is not the piece's tempo.
-                    if usec and not doc.tempo_marked:
-                        doc.tempo = 60_000_000.0 / usec
+                    if usec:
+                        doc.tempos.append((now / ppq, 60_000_000.0 / usec))
                         doc.tempo_marked = True
                 elif typ == 0x03 and not doc.name:
                     text = payload.decode("utf-8", "replace").strip()
@@ -188,15 +189,15 @@ def _read(data: bytes) -> _Doc:
             d1, d2 = trk[i], trk[i + 1]
             i += 2
             if status == 0x90 and d2 > 0:
-                open_notes[d1] = now
+                open_notes[d1] = (now, d2)
             elif status in (0x80, 0x90):
-                start = open_notes.pop(d1, None)
-                if start is not None and now > start:
-                    found.append((start, now - start, d1))
+                start, vel = open_notes.pop(d1, (now, 0))
+                if now > start:
+                    found.append((start, now - start, d1, vel))
             _ = chan
         # Anything still held at the end of the track gets a nominal quarter.
-        for note, start in open_notes.items():
-            found.append((start, ppq, note))
+        for note, (start, vel) in open_notes.items():
+            found.append((start, ppq, note, vel))
         sounding.append(sorted(found))
 
     with_notes = [t for t in sounding if t]
@@ -206,12 +207,17 @@ def _read(data: bytes) -> _Doc:
         raise MidiError("that file is enormous; Keys reads page-turner scores, "
                         "not whole operas")
 
+    # One volume throughout is a file that never thought about volume, not an instruction
+    # to play everything at 127. Say nothing and let playback use its ordinary touch.
+    if len({n[3] for t in with_notes for n in t}) == 1:
+        with_notes = [[(*n[:3], 0) for n in t] for t in with_notes]
+
     if len(with_notes) == 1:
         # One track, so the staves have to be guessed. Middle C is the split every
         # engraver uses as a default and the only defensible one without more
         # information.
-        for tick, dur, note in with_notes[0]:
-            doc.events.append(_Ev(tick, dur, note, 1 if note >= _SPLIT else 2))
+        for tick, dur, note, vel in with_notes[0]:
+            doc.events.append(_Ev(tick, dur, note, 1 if note >= _SPLIT else 2, vel=vel))
     else:
         # Two tracks are hands. More than two, and the extras join the nearest of
         # the two staves by their average pitch -- a grand staff has two lines on it
@@ -220,8 +226,8 @@ def _read(data: bytes) -> _Doc:
                        key=lambda k: -sum(n[2] for n in with_notes[k]) / len(with_notes[k]))
         for rank, k in enumerate(order):
             staff = 1 if rank == 0 else 2
-            for tick, dur, note in with_notes[k]:
-                doc.events.append(_Ev(tick, dur, note, staff))
+            for tick, dur, note, vel in with_notes[k]:
+                doc.events.append(_Ev(tick, dur, note, staff, vel=vel))
     # Ascending pitch, matching the order _segments will emit in. Only that one is
     # load-bearing (see the note there); this keeps the two consistent so reading the
     # event list tells you what the output will look like.
@@ -403,7 +409,8 @@ def _note_xml(seg: _Seg, key: str, divisions: int, ppq: int) -> tuple[str, bool]
     step, alter, octave = _pitch(e, key)
     dur = max(1, int(round(quarters * divisions)))
 
-    bits = ["      <note>"]
+    # MusicXML's own unit: a percentage of forte, which it defines as velocity 90.
+    bits = [f'      <note dynamics="{e.vel / 0.9:.2f}">' if e.vel else "      <note>"]
     if e.chord:
         bits.append("        <chord/>")
     bits.append("        <pitch>")
@@ -457,6 +464,10 @@ def _rest_xml(ticks: int, voice: int, staff: int, divisions: int, ppq: int) -> s
     return "\n".join(out)
 
 
+def _bpm(value: float) -> str:
+    return f"{value:.2f}".rstrip("0").rstrip(".")
+
+
 def convert(data: bytes, title: str = "") -> tuple[bytes, dict[str, Any]]:
     """MIDI bytes to MusicXML bytes, plus a report on what had to be approximated."""
     doc = _read(data)
@@ -471,6 +482,12 @@ def convert(data: bytes, title: str = "") -> tuple[bytes, dict[str, Any]]:
 
     last = max(e.tick + e.dur for e in doc.events)
     n_bars = max(1, -(-last // bar))
+    # One number has to stand for the whole piece on the slider; the changes ride
+    # alongside it. A closing ritardando is not the piece's tempo, and nor is a count-in.
+    marks = tempo_mod.clean(doc.tempos, last / doc.ppq)
+    if marks:
+        doc.tempo = tempo_mod.main(marks, min(e.tick for e in doc.events) / doc.ppq,
+                                   last / doc.ppq)
     segs = _segments(doc, bar)
     snapped = 0
 
@@ -494,14 +511,22 @@ def convert(data: bytes, title: str = "") -> tuple[bytes, dict[str, Any]]:
             # one in a <sound tempo>, so every converted file reported 0 and ghost mode
             # opened it at its 100 BPM fallback. Unmarked files stay unmarked.
             if doc.tempo_marked:
-                bpm = f"{doc.tempo:.2f}".rstrip("0").rstrip(".")
+                bpm = _bpm(doc.tempo)
                 body.append("\n".join((
                     '      <direction placement="above">',
                     "        <direction-type><metronome>"
                     f"<beat-unit>quarter</beat-unit><per-minute>{bpm}</per-minute>"
                     "</metronome></direction-type>",
-                    f'        <sound tempo="{bpm}"/>',
+                    f'        <sound tempo="{_bpm(marks[0][1])}"/>',
                     "      </direction>")))
+        # The changes are bare <sound> marks: playback reads them, the engraver draws
+        # nothing. A ritardando is dozens of them, and as printed metronome marks they
+        # would bury the bar. All written at the top of the bar, each with its offset.
+        for q, change in marks[1:]:
+            at = int(round(q * doc.ppq))
+            if start <= at < end:
+                body.append(f'      <sound tempo="{_bpm(change)}">'
+                            f"<offset>{at - start}</offset></sound>")
 
         wrote_any = False
         for staff in (1, 2):

@@ -388,6 +388,176 @@ const piece = (notes, measures) => ({
      g.setTempo(9000) === 240 && g.setTempo(1) === 20);
 }
 
+/* -- 9a. a piece's own tempo changes ------------------------------------- */
+{
+  // 120, then half that from quarter 4. One second gets to 2, three seconds to 5.
+  const p = { ...piece([[0, 1, 60, 1], [4, 1, 62, 1], [12, 1, 64, 1]]),
+              tempo: 120, tempos: [[0, 120], [4, 60]] };
+  const run = (g, secs, fps = 60) => {
+    g.setWait(false); g.seek(0); g.play();
+    for (let f = 0; f < Math.round(secs * fps); f++) g.advance(1 / fps);
+    return g.nowQ;
+  };
+  const g = createGhost(p);
+  g.setTempo(120);
+  ok('before the change it runs at the main tempo', near(run(g, 1), 2), `nowQ=${g.nowQ}`);
+  ok('after it, at the written one', near(run(g, 3), 5), `nowQ=${g.nowQ}`);
+  ok('a frame that straddles the change is split, at any frame rate', near(run(g, 3, 7), 5, 1e-6),
+     `nowQ=${g.nowQ}`);
+  ok('the readout can name the tempo right now', g.bpmNow() === 60 && g.bpm === 120);
+  ok('and the picture is not rescaled', near(g.qps, 2));
+  g.setTempo(60);
+  ok('slowing the Tempo slows the changes with it', near(run(g, 6), 5), `nowQ=${g.nowQ}`);
+  g.setTempo(120);
+  g.setExpression(false);
+  ok('switched off, it is one steady tempo', near(run(g, 3), 6), `nowQ=${g.nowQ}`);
+
+  const s = createGhost(piece([[0, 1, 60, 1], [12, 1, 64, 1]]));
+  ok('a steady piece has no changes to offer', !s.hasExpression && !s.setExpression(true));
+
+  // Looping the slow half: 4 quarters at 60 is 4 s, so 5 s in is one lap and a quarter.
+  const l = createGhost({ ...p, measures: [0, 4, 8].map((onset, i) => (
+    { number: i + 1, onset, beats: 4, beat_type: 4 })) });
+  l.setTempo(120); l.setWait(false); l.setLoopBars(1, 1); l.seek(4); l.play();
+  for (let f = 0; f < 300; f++) l.advance(1 / 60);
+  ok('a loop inside the slow part wraps in time', near(l.nowQ, 5, 1e-5), `nowQ=${l.nowQ}`);
+}
+
+/* -- 9aa. keeping score, and the strict loop ------------------------------ */
+{
+  const bars = [0, 4, 8].map((onset, i) => ({ number: i + 1, onset, beats: 4, beat_type: 4 }));
+  // One note a beat, C4 up by semitones, left hand an octave and a half below on each bar.
+  const notes = [];
+  for (let q = 0; q < 12; q++) notes.push([q, 1, 60 + q, 1]);
+  for (const q of [0, 4, 8]) notes.push([q, 4, 40 + q, 2]);
+  const make = (opts = {}) => {
+    const g = createGhost(piece(notes, bars), opts);
+    g.setTempo(60);                                   // one beat a second
+    return g;
+  };
+  const hit = (g, midi) => { g.frame({ on: [[midi, 80]], held: [midi] }); g.frame({ held: [] }); };
+  const run = (g, secs) => { for (let f = 0; f < Math.round(secs * 60); f++) g.advance(1 / 60); };
+
+  const g = make({ best: 2 });
+  g.setHands('R'); g.play(); run(g, 0.1);
+  g.frame({ on: [[60, 80]], held: [60] }); run(g, 0.1); g.frame({ held: [] });
+  run(g, 2);                                          // waiting at beat 1
+  hit(g, 61);
+  ok('right notes count in a row', g.score.streak === 2 && g.score.hits === 2, JSON.stringify(g.score));
+  g.seek(4); hit(g, 44);
+  ok("the muted hand's note is neither right nor wrong",
+     g.score.wrong === 0 && g.score.hits === 2 && g.score.streak === 2, JSON.stringify(g.score));
+
+  const w = make({ best: 5 });
+  w.setHands('R'); w.setLoopBars(1, 1); w.seek(4); w.play(); run(w, 0.05);
+  w.frame({ on: [[64, 80]], held: [64] }); run(w, 0.5);
+  hit(w, 90);
+  ok('a wrong key breaks the streak and keeps the best',
+     w.score.streak === 0 && w.score.wrong === 1 && w.score.best === 5, JSON.stringify(w.score));
+  ok('...and by itself does not move the loop', w.nowQ > 4, `nowQ=${w.nowQ}`);
+
+  const s = make({ strictNote: true });
+  s.setWait(false); s.setHands('R'); s.setLoopBars(1, 1); s.seek(4); s.play(); run(s, 2.1);
+  hit(s, 66);
+  ok('a right key mid-loop carries on', near(s.nowQ, 6.1, 0.02), `nowQ=${s.nowQ}`);
+  hit(s, 90); hit(s, 91);
+  ok('strict: the mistake is shown first, with the clock stopped',
+     s.review && s.review.want.join() === '67' && s.review.played === 90 && near(s.nowQ, 6.1, 0.02),
+     JSON.stringify(s.review));
+  run(s, 1.4);
+  ok('...for about a second and a half', !!s.review && near(s.nowQ, 6.1, 0.02));
+  run(s, 0.2);
+  ok('strict: a wrong key goes back to the top of the loop', near(s.nowQ, 4), `nowQ=${s.nowQ}`);
+  ok('...and one fumble of two keys counts once', s.score.wrong === 1, JSON.stringify(s.score));
+  run(s, 5);
+  ok('...and it stands there, lit, until you play', near(s.nowQ, 4) && s.waiting && s.pending().join() === '64',
+     `nowQ=${s.nowQ} ${s.pending()}`);
+  hit(s, 64); run(s, 1.5);
+  ok('...then moves off with you', near(s.nowQ, 5.5, 0.03) && !s.waiting, `nowQ=${s.nowQ}`);
+  hit(s, 65);
+  ok('wrong-note only: a late note does not restart it', near(s.nowQ, 5.5, 0.03) && s.score.wrong === 1,
+     `nowQ=${s.nowQ} ${JSON.stringify(s.score)}`);
+  run(s, 0.1); hit(s, 66);
+  ok('...nor an early one, and it is not called wrong', s.nowQ > 5.5 && s.score.wrong === 1 && s.score.off === 1,
+     `nowQ=${s.nowQ} ${JSON.stringify(s.score)}`);
+
+  // Timing only: the other way round.
+  const t = make({ strictTime: true });
+  const top = () => { run(t, 0.3); t.setWait(false); t.setHands('R'); t.setLoopBars(1, 1); t.seek(4); t.play(); run(t, 0.05); hit(t, 64); };
+  top(); run(t, 1); hit(t, 90);
+  ok('timing only: a wrong key does not restart it', t.nowQ > 5 && t.score.wrong === 1, `nowQ=${t.nowQ}`);
+  hit(t, 65); run(t, 0.5); hit(t, 66);
+  ok('...a mistimed note is shown as itself', t.review && t.review.why === 'early' && t.review.want.join() === '66',
+     JSON.stringify(t.review));
+  run(t, 1.6);
+  ok('timing only: the right key early does', near(t.nowQ, 4) && t.score.why === 'early',
+     `nowQ=${t.nowQ} ${t.score.why}`);
+  top(); run(t, 1.45); hit(t, 65); run(t, 1.6);
+  ok('...and late does', near(t.nowQ, 4) && t.score.why === 'late', `nowQ=${t.nowQ} ${t.score.why}`);
+  top(); run(t, 1.15); hit(t, 65);
+  ok('...a shade late is still right', t.nowQ > 5 && t.score.streak >= 2, `nowQ=${t.nowQ}`);
+  top(); run(t, 2.5);
+  ok('...and a note never played restarts nothing', t.nowQ > 6 && t.score.missed > 0, `nowQ=${t.nowQ}`);
+  const j = make({ strictTime: true });
+  j.setWait(false); j.setHands('R'); j.setLoopBars(1, 1); j.seek(4); j.play(); run(j, 0.05); hit(j, 64);
+  run(j, 0.6); hit(j, 66);
+  ok('skipping ahead to a later note is wrong, not early', j.score.wrong === 1 && j.score.off === 0,
+     JSON.stringify(j.score));
+  const v = make({ strictNote: true, strictTime: true });
+  v.setHands('R'); v.setLoopBars(1, 1); v.seek(4); v.play(); run(v, 3);
+  v.frame({ on: [[64, 80]], held: [64] }); run(v, 0.2);
+  ok('with Wait on nothing is late', v.score.streak === 1 && v.score.off === 0 && v.nowQ > 4, JSON.stringify(v.score));
+  hit(s, 90); s.seek(5);
+  ok('moving the playhead yourself drops the review', !s.review && near(s.nowQ, 5));
+  run(s, 0.3); s.clearLoop(); const at = s.nowQ; hit(s, 90);
+  ok('...and nothing restarts without a loop', near(s.nowQ, at));
+
+  // The key that sent it back is still down, and is the loop's own first note.
+  const c = make({ strictNote: true });
+  c.setHands('R'); c.setLoopBars(1, 1); c.seek(4); c.play(); run(c, 0.05);
+  c.frame({ on: [[64, 80]], held: [64] }); run(c, 0.2); c.frame({ held: [] }); run(c, 1.2);                              // now held at beat 5, wanting 65
+  hit(c, 90);
+  ok('...showing the chord it was waiting for', c.review && c.review.want.join() === '65', JSON.stringify(c.review));
+  run(c, 2);
+  ok('strict with Wait on goes back too', c.waiting && c.pending().join() === '64', c.pending().join());
+
+  // Three forgiven, the fourth restarts; a lap starts the count afresh.
+  const a = make({ strictNote: true, allow: 3 });
+  const lap = () => { a.setWait(false); a.setHands('R'); a.setLoopBars(1, 1); a.seek(4); a.play(); run(a, 0.05); };
+  lap();
+  for (let k = 0; k < 3; k++) { run(a, 0.3); hit(a, 90); }
+  ok('allowing 3: three mistakes play on', !a.review && a.slips === 3 && a.nowQ > 4.9, `slips=${a.slips} nowQ=${a.nowQ}`);
+  run(a, 0.3); hit(a, 91);
+  ok('...and the fourth restarts', !!a.review); run(a, 1.6);
+  ok('...with the count back to none', near(a.nowQ, 4) && a.slips === 0, `nowQ=${a.nowQ} slips=${a.slips}`);
+  lap(); run(a, 0.3); hit(a, 90); hit(a, 91);
+  ok('one fumble of two keys uses up one', a.slips === 1, `slips=${a.slips}`);
+  run(a, 3.8);
+  ok('going round again forgives them', a.slips === 0 && a.nowQ < 5, `slips=${a.slips} nowQ=${a.nowQ}`);
+  lap(); run(a, 1.5); hit(a, 65);
+  ok('a kind that is switched off does not count', a.slips === 0 && a.score.streak === 0, `slips=${a.slips}`);
+  ok('the allowance stays sensible', a.setAllow(-4) === 0 && a.setAllow('x') === 0 && a.setAllow(99) === 20);
+
+  // A whole lap played right, the first note of the next one struck early.
+  const l = make({ strictNote: true, strictTime: true });
+  l.setWait(false); l.setHands('R'); l.setLoopBars(1, 1); l.seek(4); l.play();
+  for (const m of [64, 65, 66, 67]) { run(l, 0.05); hit(l, m); run(l, 0.95); }
+  run(l, 0.05);
+  ok('a clean lap is counted', l.score.laps === 1 && l.score.streak === 4, JSON.stringify(l.score));
+  hit(l, 64); run(l, 1); hit(l, 65); run(l, 1); hit(l, 66); run(l, 1); hit(l, 67);
+  run(l, 0.8); hit(l, 64);
+  ok("the next lap's first note, a hair early, is right", l.score.wrong === 0 && l.score.streak === 9
+     && l.nowQ > 7, `nowQ=${l.nowQ} ${JSON.stringify(l.score)}`);
+  run(l, 0.6);
+  ok('...and is not then missed', l.score.missed === 0 && l.score.laps === 2, JSON.stringify(l.score));
+
+  const q = make();
+  q.setWait(false); q.play(); run(q, 3);
+  ok('watching a piece go by is not missing it', q.score.missed === 0 && !q.score.started);
+  q.setJudging(false); hit(q, 90);
+  ok('nothing is judged while Listen plays', q.score.wrong === 0);
+}
+
 /* -- 9b. the tempo holds in WAIT MODE, at any frame rate -------------------- */
 /* The mode that ships on by default, timed -- which the checks above deliberately do
    NOT do, because they all turn wait off first. That gap let a real bug ship: landing

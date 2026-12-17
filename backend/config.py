@@ -288,8 +288,17 @@ DEFAULTS: dict[str, Any] = {
     # only ever appears after you press Check for updates yourself.
     "ui": {"key_signature": "C", "theme": "midnight", "show_note_names": True,
            "tour_seen": False, "roll": False, "roll_speed": 100,
-           "ghost_wait": True, "ghost_hands": "both",
-           "update_check_on_launch": True},
+           "ghost_wait": True, "ghost_hands": "both", "ghost_expression": True,
+           # What restarts the looping section: a wrong key, a mistimed one. The streak
+           # readout; the longest
+           # streak on each song, by title.
+           "ghost_strict_note": False, "ghost_strict_time": False, "ghost_allow": 0, "ghost_score": True, "ghost_best": {},
+           "update_check_on_launch": True,
+           # 0.17: launch on Home ("home") or the tab you left ("last"); last_tab is
+           # that tab. detail is unset until you pick, so Home's first door can choose.
+           "start_on": "home", "last_tab": None,
+           # The nav opens with its labels; Keep open in the nav folds it to icons.
+           "nav_pinned": True},
     # Keyboard shortcuts, action id -> key. Empty means "whatever app.js ships",
     # which is where the defaults actually live -- duplicating them here would give
     # the app two answers to the same question.

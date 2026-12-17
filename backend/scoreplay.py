@@ -30,10 +30,12 @@ import fluidsynth
 
 from .engine import Engine
 from .score import Score
+from .tempo import TempoMap
 
 MAX_EVENTS = 8000          # a page-turner, not a symphony renderer
 LEAD_IN_MS = 250.0
 DEFAULT_BPM = 100.0
+DEFAULT_VELOCITY = 80      # for a score that does not say how loud
 
 _remove_events = fluidsynth.cfunc(
     "fluid_sequencer_remove_events", None,
@@ -42,6 +44,8 @@ _remove_events = fluidsynth.cfunc(
     ("dest", ctypes.c_int, 1),
     ("type", ctypes.c_int, 1),
 )
+
+_STEADY = TempoMap([], 0)
 
 STOPPED, PLAYING, PAUSED = "stopped", "playing", "paused"
 
@@ -57,7 +61,9 @@ class ScorePlayer:
         self.title = ""
         self.bpm = DEFAULT_BPM
         self.total = 0.0            # length in quarter notes
-        self._notes: list[tuple[float, float, int]] = []   # (onset, duration, midi)
+        self.expression = True      # follow the piece's own tempo changes, if it has any
+        self._written = TempoMap([], 0)
+        self._notes: list[tuple[float, float, int, int]] = []   # (onset, duration, midi, velocity)
         self._origin = 0.0          # sequencer tick where `_from` sits
         self._from = 0.0            # quarter note the current run started at
         self._channel = 0
@@ -65,6 +71,10 @@ class ScorePlayer:
     # ------------------------------------------------------------------ state
     def _ms_per_quarter(self) -> float:
         return 60000.0 / max(20.0, min(300.0, self.bpm))
+
+    @property
+    def _map(self) -> TempoMap:
+        return self._written if self.expression else _STEADY
 
     def position(self) -> float:
         """Where the playhead is, in quarter notes."""
@@ -74,7 +84,9 @@ class ScorePlayer:
         # Clamped at _from, not at zero. During the lead-in `elapsed` is negative, and
         # without this the playhead reads a quarter-note BEHIND where you resumed --
         # so pressing Pause then Play looked like it rewound a little every time.
-        return max(self._from, min(self.total, self._from + elapsed / self._ms_per_quarter()))
+        tempo = self._map
+        at = tempo.unwarp(tempo.warp(self._from) + elapsed / self._ms_per_quarter())
+        return max(self._from, min(self.total, at))
 
     def status(self) -> dict[str, Any]:
         at = self.position()
@@ -92,8 +104,8 @@ class ScorePlayer:
             "bpm": round(self.bpm, 2),
             "at": round(at, 4),
             "total": round(self.total, 4),
-            "seconds": round(at * ms / 1000.0, 1),
-            "total_seconds": round(self.total * ms / 1000.0, 1),
+            "seconds": round(self._map.warp(at) * ms / 1000.0, 1),
+            "total_seconds": round(self._map.warp(self.total) * ms / 1000.0, 1),
             "notes": len(self._notes),
         }
 
@@ -104,18 +116,24 @@ class ScorePlayer:
             self._silence()
             self.score_id = score_id
             self.title = title or score.title
-            self._notes = [(n.onset, n.duration, n.midi) for n in score.notes[:MAX_EVENTS]]
+            self._notes = [(n.onset, n.duration, n.midi, n.velocity or DEFAULT_VELOCITY)
+                           for n in score.notes[:MAX_EVENTS]]
             self.total = score.quarters
             self.bpm = score.tempo or DEFAULT_BPM
+            self._written = TempoMap(score.tempos, score.tempo)
+            self.expression = True
             self._from = 0.0
             self.state = STOPPED
 
-    def play(self, at: float | None = None, bpm: float | None = None) -> dict[str, Any]:
+    def play(self, at: float | None = None, bpm: float | None = None,
+             expression: bool | None = None) -> dict[str, Any]:
         with self._lock:
             if self.engine.fs is None or self.engine.sequencer is None:
                 return self.status()
             if bpm:
                 self.bpm = max(20.0, min(300.0, float(bpm)))
+            if expression is not None:
+                self.expression = bool(expression)
             start = self._from if at is None else max(0.0, min(self.total, float(at)))
             # Play at the end means play again. status() parks `_from` at `total` when
             # the piece runs out, so a bare play() would schedule nothing -- every onset
@@ -187,12 +205,15 @@ class ScorePlayer:
         ms = self._ms_per_quarter()
         self._origin = seq.get_tick() + LEAD_IN_MS
         dest = self.engine.seq_dest
-        for onset, duration, midi in self._notes:
+        tempo = self._map
+        w0 = tempo.warp(at)
+        for onset, duration, midi, velocity in self._notes:
             if onset < at:
                 continue        # already gone past; seeking must not replay the start
+            w = tempo.warp(onset)
             seq.note(
-                int(round(self._origin + (onset - at) * ms)), self._channel, midi, 80,
-                max(40, int(round(duration * ms))),
+                int(round(self._origin + (w - w0) * ms)), self._channel, midi, velocity,
+                max(40, int(round((tempo.warp(onset + duration) - w) * ms))),
                 source=self._client, dest=dest,
             )
 

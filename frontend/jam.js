@@ -136,7 +136,7 @@ const LEAD_MS = 200;       // the band's lead-in before bar 0 (metronome LEAD_IN
 const DEFAULTS = { key: 'C-major', style: 'pop', bpm: 96, bars: 1, volume: 0.7, drums: true,
   coach: true, wander: false, guide: 'full', seat: 'solo', room: 'dorian',
   music: 'pop', game: 'solo', level: 1, pin: 'off', bass: true, comp: true, bassSound: null, compSound: null,
-  mine: [] };
+  mine: [], follow: false };
 const isMajor = (k) => k.mode === 'major';
 const keyOf = (id) => KEYS.find((k) => k.id === id);
 /* The key with the same notes and the other home: C major and A minor. */
@@ -320,7 +320,10 @@ export function createJam(ctx, { onStart } = {}) {
       'high, low, or both hands at once. ', h('strong', null, 'Bright'), ' keys are the chord: rest ',
       'on them. ', h('strong', null, 'Dim'), ' keys add colour: move through them between the bright ',
       'ones. A key with no light rubs against this chord. The set stays put until the chord changes.'),
-    info('Two beats before a change, the strip shows the way across. ', h('strong', null, 'Outlined'),
+    info('Until you turn on ', h('strong', null, 'Follow chords'), ' (under the band options), the keys light one ',
+      'steady set instead: the scale you solo in -- the Scale you picked, or the key\'s own. Any lit key ',
+      'sounds right over the whole song. Follow chords is the next step up: it lights each chord as it comes.'),
+    info('With Follow chords on, two beats before a change, the strip shows the way across. ', h('strong', null, 'Outlined'),
       ' keys are the next chord, ', h('strong', null, 'both'), ' marks a note the two chords share, and ',
       'the ', h('strong', null, 'pulsing'), ' key is where to be when it changes. Holding a shared ',
       'note, or stepping to the next chord\'s nearest note, is how good players make a change sound ',
@@ -416,6 +419,8 @@ export function createJam(ctx, { onStart } = {}) {
               sound(COMP_SOUNDS, opt.compSound, (v) => { opt.compSound = v; save(); if (playing) configure({ comp_program: v }); }))),
           h('div.jam__switches', null,
             tag('wander', wanderBox),
+            toggle('Follow chords (advanced)', opt.follow, (on) => {
+              opt.follow = on; save(); cross = null; ahead = false; shownCross = '?'; shownBar = -1; }),
             toggle('Show the change', opt.coach, (on) => { opt.coach = on; save(); shownCross = '?'; }),
             tag('fresh', h('button.btn', { onclick: () => newPhrase() }, 'New progression')))),
         tag('mine', group('My chords', 'mine', mineEl.slots, mineEl.picker))),
@@ -1146,6 +1151,11 @@ export function createJam(ctx, { onStart } = {}) {
   // A slash chord's bass is not its root: F under G is what the bass seat plays in Lydian.
   const target = (e) => (seat() === 'bass' && bassOf(e) !== e.chord.pcs[0]
     ? { tone: [bassOf(e)], color: [] } : seatTarget(seat(), e.pal));
+  /* Follow chords off (the default): one steady set to solo in -- the pinned Scale, else
+     the key's own (Modal's room, Blues' chord scale) -- and no chord changes drawn. Null
+     when following chords, in the bass and chords seats, or stopped. */
+  const steady = (e) => (opt.follow || seat() !== 'solo' || !e ? null
+    : pinOf(e.plan)?.pcs || (e.plan && opt.music !== 'blues' ? e.plan.pcs : e.scale));
   const zone = () => seatZone(seat(), ctx.kb?.low ?? 21, ctx.kb?.high ?? 108);
 
   /* Keep the band's copy of the chart AHEAD bars past where you are. */
@@ -1281,7 +1291,7 @@ export function createJam(ctx, { onStart } = {}) {
      starts, and kept through the first beat of the new chord -- the beat you land on. */
   function track(pos, bar) {
     // Echo's job is copying the lick, and a "head for" pointing elsewhere would fight it.
-    if (!opt.coach || play() === 'echo') { cross = null; ahead = false; return; }
+    if (!opt.coach || play() === 'echo' || steady(chart[bar])) { cross = null; ahead = false; return; }
     let k = bar + 1;
     while (k < chart.length && same(chart[k], chart[bar])) k++;
     const to = chart[k];
@@ -1419,14 +1429,15 @@ export function createJam(ctx, { onStart } = {}) {
     // The strip keeps its chord and colour classes at every level and style.css stops
     // drawing them; the way across is simply not shown past level 0.
     jamEl.dataset.guide = String(level);
-    const next = ahead && !level ? cross.to : null;
-    const t = now ? target(now) : null;
+    const s = steady(now);
+    const next = ahead && !level && !s ? cross.to : null;
+    const t = s ? { tone: s, color: [] } : now ? target(now) : null;
     const nt = next ? target(next) : null;
     const sigs = sigOf(now, level);
     const hint = echoHint(now, level).map((m) => m % 12);
     // The pinned scale: constant for the key, shown at every level but Dark; when stopped,
     // the key you are about to play in.
-    const pin = opt.guide === 'dark' ? null : pinOf(now ? now.plan : plan);
+    const pin = opt.guide === 'dark' || s ? null : pinOf(now ? now.plan : plan);
     if (pin) el.oct.dataset.pin = pin.title;
     else delete el.oct.dataset.pin;
     octKeys.forEach((k, pc) => {
@@ -1449,7 +1460,7 @@ export function createJam(ctx, { onStart } = {}) {
       // Named by its place in the chord, so the bass seat's dim fifth says "5th" too. The
       // ringed note says what it is to the mode -- unless it is in the chord right now.
       const inChord = now ? now.pal.chord.indexOf(pc) : -1;
-      k.children[2].textContent = inChord >= 0 && (tone >= 0 || color) ? TONE_ROLE[inChord] || ''
+      k.children[2].textContent = !s && inChord >= 0 && (tone >= 0 || color) ? TONE_ROLE[inChord] || ''
         : sig ? now.sigName : '';
     });
   }
@@ -1575,6 +1586,8 @@ export function createJam(ctx, { onStart } = {}) {
     } else if (seat() === 'chords') {
       say('Chord: ', names(now.pal.chord),
         'Any of these, in any order, in any octave of the lit keys. All of them together is the chord.');
+    } else if (steady(now)) {
+      say('Solo in ', names(steady(now)), 'Every lit key fits the whole song. Follow chords (under the band) lights each chord instead.');
     } else if (now.sig) {
       const sig = names(now.sig);
       // By the chord's own kind, not the setting: after a switch, a bar or two of the old
@@ -1646,8 +1659,9 @@ export function createJam(ctx, { onStart } = {}) {
     // the held-key colours read these classes, and a key without them is painted spicy.
     // What is DRAWN is narrowed afterwards -- the seat marks the rest quiet, and
     // kb--nocolor / kb--dark turn the guide down -- with the classes left in place.
-    let tone = every(now.pal.chord);
-    let scale = every(now.pal.color);
+    const s = steady(now);
+    let tone = every(s || now.pal.chord);
+    let scale = s ? [] : every(now.pal.color);
     let quiet = [];
     if (seat() !== 'solo') {
       const t = target(now);
@@ -1668,14 +1682,14 @@ export function createJam(ctx, { onStart } = {}) {
     kb.setMarks('sig', every(sigOf(now, level)));
     // The pinned scale over the whole keyboard: an outline (keyboard.js), kept at every
     // level so a held pinned key is never painted spicy, and not drawn in Dark.
-    const pin = pinOf(now.plan);
+    const pin = s ? null : pinOf(now.plan);
     kb.setMarks('pin', pin ? every(pin.pcs) : []);
     kb.setMode('nopin', opt.guide === 'dark');
     const hint = echoHint(now, level);
-    kb.setMarks('suggest', cross && !level ? [cross.land] : hint.slice(0, 1));
-    kb.setMarks('suggest2', ahead && !level ? keysIn(target(cross.to).tone, z) : hint);
+    kb.setMarks('suggest', cross && !level && !s ? [cross.land] : hint.slice(0, 1));
+    kb.setMarks('suggest2', ahead && !level && !s ? keysIn(target(cross.to).tone, z) : hint);
     kb.clearLabels();
-    if (cross && !level) kb.setKeyLabel(cross.land, pretty(cross.to.byPc.get(cross.land % 12) || noteName(cross.land)));
+    if (cross && !level && !s) kb.setKeyLabel(cross.land, pretty(cross.to.byPc.get(cross.land % 12) || noteName(cross.land)));
     kb.setMode('flow', true);
     kb.setMode('nocolor', level >= 1);
     kb.setMode('dark', level >= 2);

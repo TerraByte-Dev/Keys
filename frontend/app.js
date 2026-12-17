@@ -13,6 +13,7 @@
  */
 
 import { createKeyboard } from './keyboard.js';
+import { dockScale } from './dockscale.js';
 import { createRoll } from './roll.js';
 import { createGhost } from './ghost.js';
 import { createSongs } from './songs.js';
@@ -21,7 +22,7 @@ import { MAX_PAGES, fullWidth, pageBuilder, pageShell, pickPanels, savePages,
   validPages } from './pages.js';
 import { icon } from './icons.js';
 import { $, api, h, hms, noteName, paint as paintSlider, toast } from './ui.js';
-import { startTour, tourOpen } from './tour.js';
+import { tourOpen } from './tour.js';
 import { keyLabel } from './prefs.js';
 import { closeSettings, openSettings, settingsOpen } from './settings-overlay.js';
 import { initTitlebar } from './titlebar.js';
@@ -33,8 +34,11 @@ import toolsView from './views/tools.js';
 import statsView from './views/stats.js';
 import settingsView from './views/settings.js';
 import readView from './views/read.js';
+import homeView from './views/home.js';
+import { TAB_IDS, applyPaneDetail, hiddenInSimple, tabOf } from './tabs.js';
 
 const VIEWS = {
+  home: homeView,
   play: playView,
   practice: practiceView,
   layers: layersView,
@@ -49,7 +53,11 @@ const VIEWS = {
 /* Old hashes, so a bookmark or a stale tab lands somewhere sensible instead of
    silently falling through to Play with no nav item lit. Deletable once nobody has
    an old URL. */
-const ALIASES = { zones: 'layers', metronome: 'play', analytics: 'stats' };
+const ALIASES = {
+  zones: 'create', metronome: 'practice', analytics: 'progress',
+  // 0.16's tabs, which were views. Play and Practice kept their names.
+  layers: 'create', tools: 'learn', stats: 'progress', settings: 'setup', sound: 'setup',
+};
 
 /* ── shared context handed to every view ──────────────────────────────────── */
 export const ctx = {
@@ -100,7 +108,7 @@ let mounted = [];       // [{ id, view, root, ctx, layoutKey, panels }]
 let currentId = null;   // the route: a view id, or 'page/<id>' / 'page/<id>/edit'
 let routeSeq = 0;
 let pages = [];         // ui.pages, validated
-let lastRoute = 'play'; // where Cancel on a new page goes back to
+let lastRoute = 'home'; // where Cancel on a new page goes back to
 let lastZoneSig = null;
 
 /* ── keyboard + readout (global, always live) ─────────────────────────────── */
@@ -116,7 +124,8 @@ const els = {
 };
 
 ctx.kb = createKeyboard(dock, {
-  labels: 'c-only',
+  // Every key named: the dock is where you learn where the notes are.
+  labels: 'all',
   onKeyDown: (midi, velocity) => {
     // Clicking a key auditions it through the real engine, so what you hear is the
     // preset you actually have loaded, not a synthetic preview voice.
@@ -250,7 +259,7 @@ function noticeOutOfRange(on) {
   if (stray === null) return;
   strayNoticeAt = now;
   toast(`${noteName(stray)} is outside the ${inst.keys} keys you told Keys you have, `
-      + 'so it sounds but does not light up. Sound → Your keyboard → '
+      + 'so it sounds but does not light up. Setup → Your keyboard → '
       + '"Press my keys instead" sets it from your actual keyboard.', 'warn', 11000);
 }
 
@@ -323,6 +332,7 @@ function paintUpdateBadge(u) {
 
 function applyStatus(s) {
   ctx.status = s;
+  paintRailMetro(s);
   paintUpdateBadge(s.update);
   // Before the held set: setRange rebuilds the SVG and drops every layer with it, so
   // pushing held keys into the old drawing first would paint them and throw them away.
@@ -425,7 +435,7 @@ function connect() {
 const stage = $('#stage');
 
 async function route() {
-  const id = (location.hash.replace('#', '') || 'play');
+  const id = (location.hash.replace('#', '') || startRoute());
   if (ALIASES[id]) { location.hash = ALIASES[id]; return; }   // re-enters via hashchange
   if (currentId === id) return;
 
@@ -433,12 +443,15 @@ async function route() {
   const pm = /^page\/([a-z0-9-]+)(\/edit)?$/.exec(id);
   const isNew = pm?.[1] === 'new';
   const page = pm && !isNew ? pages.find((p) => p.id === pm[1]) : null;
-  if (pm && !page && (!isNew || pages.length >= MAX_PAGES)) { location.hash = 'play'; return; }
+  if (pm && !page && (!isNew || pages.length >= MAX_PAGES)) { location.hash = 'home'; return; }
 
   // Before unmount: the view is about to empty the stage its marked panel lives in.
   toggleFocus(false);
   unmountAll();
-  ctx.kb.clearHighlights();
+  ctx.kb.clearHighlights([dockScale.OWNER]);   // the scale you picked outlives the tab
+  // ...but not onto a page that holds Jam, where Jam's lights come first (dockscale.js).
+  dockScale.setBesideJam(ctx.kb, !!page && !pm[2]
+    && page.panes.some((p) => p.view === 'practice' && p.panels.includes('jam')));
   ctx.kb.setGhost([]);
   ctx.kb.clearAllLabels();
   stage.replaceChildren();
@@ -450,23 +463,133 @@ async function route() {
 
   if (isNew || pm?.[2]) { openBuilder(page); return; }
   if (page) { await mountPage(page, seq); return; }
-  const known = VIEWS[id] ? id : 'play';
+  const tab = tabOf(id);
+  if (tab) { rememberTab(id); await mountTab(tab, seq); return; }
+  // #view/<id>: one view, whole, on the stage, as every tab was before 0.17. Not in the
+  // nav; it is how ui_check holds each view's own panels to the layout rules, and a way
+  // to see everything a view has in one place.
+  const vm = /^view\/([a-z]+)$/.exec(id);
+  if (vm && VIEWS[vm[1]] && vm[1] !== 'home') {
+    await mountView(vm[1], VIEWS[vm[1]], stage, vm[1], seq);
+    return;
+  }
+  const known = VIEWS[id] ? id : 'home';
   await mountView(known, VIEWS[known], stage, id, seq);
+}
+
+/* Where a bare launch lands: Home, unless you asked it to open where you left off. */
+function startRoute() {
+  const ui = ctx.state?.settings?.ui || {};
+  return ui.start_on === 'last' && tabOf(ui.last_tab) ? ui.last_tab : 'home';
+}
+
+/* The tab you were last on, for Home's "pick up where you left off". Saved quietly,
+   and only when it changes. */
+function rememberTab(id) {
+  const ui = ctx.state?.settings?.ui;
+  if (!ui || ui.last_tab === id) return;
+  ui.last_tab = id;
+  api.post('/api/settings', { ui: { last_tab: id } }).catch(() => {});
+}
+
+/* ── the six tabs ─────────────────────────────────────────────────────────── */
+/* A tab is one or more views stacked down the stage, each showing only the panels that
+   belong to the tab (tabs.js). Each pane's layout is saved under tab:<tab>:<view>, so
+   moving a panel on one tab never moves it on another. */
+const isSimple = () => (ctx.state?.settings?.ui?.detail || 'simple') === 'simple';
+
+async function mountTab(tab, seq) {
+  const shell = h('div.tab', { 'data-tab': tab.id });
+  const panes = tab.panes.map((pane) => ({ pane, el: h('div.tab__pane', { 'data-view': pane.view }) }));
+  shell.append(...panes.map((p) => p.el), tabFoot(tab));
+  stage.append(shell);
+  for (const { pane, el } of panes) {
+    if (seq !== routeSeq) return;
+    await mountView(pane.view, VIEWS[pane.view], el, `tab:${tab.id}:${pane.view}`, seq,
+                    pane.show, { tabPane: pane });
+  }
+}
+
+/* Under a tab in Simple: what is not on screen, and one click to show it. */
+function tabFoot(tab) {
+  const hidden = hiddenInSimple(tab);
+  if (!hidden.length) return h('div.tab__foot', { hidden: true });
+  const list = hidden.length > 1 ? `${hidden.slice(0, -1).join(', ')} and ${hidden.at(-1)}` : hidden[0];
+  return h('div.tab__foot', { hidden: !isSimple() },
+    h('span', null, `Simple view. Hidden here: ${list}.`),
+    h('button.btn.btn--sm', { type: 'button', onclick: () => setDetail('full') }, 'Show everything'));
+}
+
+/* Simple or Full, everywhere at once and without a remount: a band playing on Learn
+   plays on. */
+async function setDetail(level, { persist = true } = {}) {
+  if (!ctx.state.settings) ctx.state.settings = {};
+  ctx.state.settings.ui = { ...(ctx.state.settings.ui || {}), detail: level };
+  paintDetail();
+  for (const m of mounted) if (m.tabPane) applyPaneDetail(m.root, m.tabPane, level === 'simple');
+  for (const f of stage.querySelectorAll('.tab__foot')) {
+    if (f.childElementCount) f.hidden = level !== 'simple';
+  }
+  if (persist) {
+    try {
+      const settings = await api.post('/api/settings', { ui: { detail: level } });
+      if (settings) ctx.state.settings = settings;
+    } catch (err) { toast(err.message, 'bad'); }
+  }
+}
+ctx.setDetail = (level) => setDetail(level);
+
+function paintDetail() {
+  const simple = isSimple();
+  for (const b of document.querySelectorAll('#detail [data-detail]')) {
+    const on = (b.dataset.detail === 'simple') === simple;
+    b.classList.toggle('is-on', on);
+    b.setAttribute('aria-pressed', String(on));
+  }
+}
+
+for (const b of document.querySelectorAll('#detail [data-detail]')) {
+  b.addEventListener('click', () => setDetail(b.dataset.detail));
+}
+
+/* ── the metronome, from any tab ──────────────────────────────────────────── */
+/* It used to live in Play, four panels deep. Starting and stopping it, and the tempo,
+   are things you want wherever you are; its settings are on Practice (right-click). */
+const railMetro = $('#rail-metro');
+railMetro?.addEventListener('click', () => api.post('/api/metronome/toggle').catch((err) => toast(err.message, 'bad')));
+railMetro?.addEventListener('contextmenu', (e) => { e.preventDefault(); location.hash = 'practice'; });
+let railBeat = -1;
+function paintRailMetro(s) {
+  const m = s.metronome;
+  if (!m || !railMetro) return;
+  railMetro.classList.toggle('is-on', !!m.running);
+  railMetro.setAttribute('aria-pressed', String(!!m.running));
+  const bpm = Math.round(m.running ? m.effective_bpm : (m.config?.bpm ?? m.effective_bpm ?? 0));
+  const v = $('#rail-metro-bpm');
+  if (v && v.textContent !== String(bpm)) v.textContent = String(bpm);
+  if (m.running && m.beat !== railBeat) {
+    railBeat = m.beat;
+    railMetro.classList.toggle('is-down', m.beat === 0);
+    railMetro.classList.remove('is-tick');
+    void railMetro.offsetWidth;
+    railMetro.classList.add('is-tick');
+  } else if (!m.running) railBeat = -1;
 }
 
 /* `layoutKey` is what layout.js saves the arrangement under: the view id on its own
    tab, `page:<id>:<view>` in a page pane, so a page never rearranges the real tab. */
-async function mountView(id, view, root, layoutKey, seq, panels = null) {
-  const m = { id, view, root, layoutKey, panels, ctx: viewCtx(id, panels) };
+async function mountView(id, view, root, layoutKey, seq, panels = null, { tabPane = null } = {}) {
+  const m = { id, view, root, layoutKey, panels, tabPane, ctx: viewCtx(id, panels) };
   mounted.push(m);
   await view.mount?.(root, m.ctx);
   // Routed away (or remounted) while mount() was awaiting: the pane is not ours now.
   if (seq !== routeSeq || !mounted.includes(m)) return;
-  if (panels) fullWidth(root);
+  if (panels && !tabPane) fullWidth(root);
   // After mount, so it operates on the DOM the view actually built. No view knows
   // this exists; a new panel is rearrangeable without being registered anywhere.
   for (const grid of root.querySelectorAll('.grid')) attachLayout(grid, layoutKey);
-  if (panels) pickPanels(root, panels);
+  if (tabPane) applyPaneDetail(root, tabPane, isSimple());
+  else if (panels) pickPanels(root, panels);
   if (ctx.status) view.status?.(ctx.status, m.ctx);
 }
 
@@ -511,7 +634,7 @@ async function refresh(viewId = null) {
   // drift from the file (a settings reset) and a later save would put back what went.
   pages = validPages(ctx.state.settings?.ui?.pages);
   paintNav();
-  const onPage = pages.some((p) => currentId === `page/${p.id}`);
+  const onPage = pages.some((p) => currentId === `page/${p.id}`) || !!tabOf(currentId);
   const m = viewId && onPage ? mounted.find((x) => x.id === viewId) : null;
   if (!m) {
     currentId = null;          // force a rebuild against the new state
@@ -522,7 +645,7 @@ async function refresh(viewId = null) {
   mounted = mounted.filter((x) => x !== m);
   unmountOne(m);
   m.root.replaceChildren();
-  await mountView(m.id, m.view, m.root, m.layoutKey, routeSeq, m.panels);
+  await mountView(m.id, m.view, m.root, m.layoutKey, routeSeq, m.panels, { tabPane: m.tabPane });
 }
 
 /* ── custom pages ─────────────────────────────────────────────────────────── */
@@ -767,7 +890,7 @@ async function deletePage(page) {
   closeNavMenu();
   const now = await pagesOnDisk();
   if (!now || !await storePages(now.filter((p) => p.id !== page.id))) return;
-  if (currentId === `page/${page.id}` || currentId === `page/${page.id}/edit`) location.hash = 'play';
+  if (currentId === `page/${page.id}` || currentId === `page/${page.id}/edit`) location.hash = 'home';
 }
 
 function openBuilder(page) {
@@ -784,7 +907,7 @@ function openBuilder(page) {
     },
     onDelete: async () => {
       const now = await pagesOnDisk();
-      if (now && await storePages(now.filter((p) => p.id !== page.id))) location.hash = 'play';
+      if (now && await storePages(now.filter((p) => p.id !== page.id))) location.hash = 'home';
     },
   }));
 }
@@ -821,7 +944,7 @@ function goPage(n) {
 // The nav order, and the only definition of it -- the number hotkeys are derived from
 // this array's length below, so adding or removing a tab is a one-line change here plus
 // the matching anchor in index.html.
-const ORDER = ['play', 'practice', 'layers', 'tools', 'stats', 'settings'];
+const ORDER = TAB_IDS;
 
 /* ── the note roll ────────────────────────────────────────────────────────── */
 /* THE ROLL IS FULL SCREEN OR IT IS NOT OPEN. There used to be a 150px strip as well,
@@ -1031,6 +1154,7 @@ export function setVolume(percent, { persist = true } = {}) {
    this is arithmetic and pixels. That is what lets a play-along keep working with no
    SoundFont and no audio device. */
 let ghostModel = null;
+let bestSaved = 0;            // the longest streak on this song that settings already has
 let loopDirty = false;        // the loop-bars fields hold something typed, not yet applied
 
 export function ghostArmed() { return !!ghostModel; }
@@ -1051,13 +1175,20 @@ export function startGhost(payload, meta = {}, { sheet = false } = {}) {
   ghostModel = createGhost(payload, {
     title: meta.title || payload.title,
     wait: ctx.state?.settings?.ui?.ghost_wait !== false,
+    expression: ctx.state?.settings?.ui?.ghost_expression !== false,
     // The piece is fitted to the keys you actually have. A 61-key player opening a
     // piano piece gets it moved into reach rather than getting a play-along with its
     // bass line quietly deleted.
     low: inst.low,
     high: inst.high,
+    strictNote: ctx.state?.settings?.ui?.ghost_strict_note === true,
+    strictTime: ctx.state?.settings?.ui?.ghost_strict_time === true,
+    allow: ctx.state?.settings?.ui?.ghost_allow,
+    best: ctx.state?.settings?.ui?.ghost_best?.[meta.title || payload.title] || 0,
     onChange: paintGhost,
+    onScore: paintHud,
   });
+  bestSaved = ghostModel.score.best;
   ghostModel.setTempo(meta.tempo || payload.tempo || 100);
   ghostModel.setHands(ctx.state?.settings?.ui?.ghost_hands || 'both');
   // Said out loud, once, because the app has just changed the piece on your behalf.
@@ -1334,12 +1465,91 @@ async function showPage(want, bar = -1) {
   if (bar >= 0) revealBar(paper, bar);
 }
 
+/* ── Listen: the piece plays itself ───────────────────────────────────────── */
+/* An opt-in exception to ghost.js's "no sound of its own", for hearing a piece before
+   learning it and for checking an arrangement sounds right. Off by default, so plain
+   play-along is unchanged. The ghost clock stays the only clock: every time it is
+   placed by hand (play, seek, loop wrap -- all bump `seq`) or the tempo moves, the
+   score transport is re-started from the ghost's playhead at the ghost's tempo, and
+   pausing the ghost pauses it. Wait is switched off while listening, because a gate
+   freezing the picture while the sound runs on would split the two. */
+let listening = false;
+let listenSent = '';          // `${seq}|${bpm}|${expression}` last sent to the player, or 'paused'
+let listenWaitWas = null;     // Wait as it was before Listen turned it off
+let listenTempoTimer = 0;     // trailing send after a tempo drag settles
+let listenTempoAt = 0;        // when the last tempo-driven play went out
+
+/* One at a time, in order. The first command for a newly opened song makes the server
+   load and parse it, which is slow; sent side by side, a later command could land
+   first and an earlier "pause" then stop the "play" that came after it. */
+let transportQueue = Promise.resolve();
+function transport(action, body) {
+  const url = `/api/scores/${sheetScoreId}/transport/${action}`;
+  const run = transportQueue.then(() => api.post(url, body || {}));
+  transportQueue = run.catch(() => {});
+  return run;
+}
+
+function syncListen() {
+  const g = ghostModel;
+  if (!listening || !g || !sheetScoreId) return;
+  if (g.playing) {
+    const key = `${g.seq}|${g.bpm}|${g.expression}`;
+    if (key === listenSent) return;
+    // A tempo drag changes bpm dozens of times a second, and every play makes the
+    // server drop and re-queue the whole rest of the piece in FluidSynth. So while it
+    // moves, send at most every 250 ms, and once more when it rests.
+    // The same goes for bar steps and scrubbing (each bumps `seq`): only the first
+    // play after Listen starts or a pause goes out at once.
+    const busy = listenSent !== 'paused';
+    clearTimeout(listenTempoTimer);
+    if (busy) {
+      listenTempoTimer = setTimeout(syncListen, 250);
+      if (Date.now() - listenTempoAt < 250) return;
+    }
+    listenTempoAt = Date.now();
+    listenSent = key;
+    transport('play', { at: g.nowQ, bpm: g.bpm, expression: g.expression }).catch((e) => {
+      toast(`Listen: ${e?.message || 'the sound engine is not running'}`, 'bad');
+      setListen(false);
+    });
+  } else if (listenSent !== 'paused') {
+    listenSent = 'paused';
+    transport('pause').catch(() => {});
+  }
+}
+
+function setListen(on) {
+  const g = ghostModel;
+  if (on && (!g || !sheetScoreId)) return;
+  if (on === listening) return;
+  listening = on;
+  g?.setJudging(!on);          // the piece playing itself is not you playing it
+  // Nothing is playing yet when Listen turns on, so there is no pause to send.
+  listenSent = on ? 'paused' : '';
+  if (on) {
+    listenWaitWas = g.wait;
+    if (g.wait) g.setWait(false);
+    if (!g.playing) g.play(); else paintGhost();
+  } else {
+    if (sheetScoreId) transport('stop').catch(() => {});
+    if (g && listenWaitWas) g.setWait(true);
+    listenWaitWas = null;
+    if (g) paintGhost();
+  }
+}
+
 export function stopGhost() {
   if (!ghostModel) return;
+  setListen(false);
   ghostModel.pause();
+  saveBest();
+  $('#ghost-hud')?.setAttribute('hidden', '');
   ghostModel = null;
   roll?.setGhost(null);
   ctx.kb.setGhost([]);
+  ctx.kb.setMarks('need', []);
+  $('#ghost-missed')?.setAttribute('hidden', '');
   document.body.classList.remove('is-ghosting');
   for (const id of ['#ghost-song', '#ghost-close', '#ghost-scrub', '#ghost-goto']) {
     $(id)?.setAttribute('hidden', '');
@@ -1367,9 +1577,71 @@ export function stopGhost() {
   if (read) read.textContent = '';
 }
 
+/* A new longest streak, kept per song. Written when the playing stops rather than per
+   note: a streak that is still growing would otherwise be a file write every keystroke. */
+function saveBest() {
+  const g = ghostModel;
+  if (!g || g.score.best <= bestSaved) return;
+  bestSaved = g.score.best;
+  const ui = ctx.state?.settings?.ui;
+  if (ui) ui.ghost_best = { ...(ui.ghost_best || {}), [g.title]: bestSaved };
+  api.post('/api/settings', { ui: { ghost_best: { [g.title]: bestSaved } } }).catch(() => {});
+}
+
+/* The readout beside the roll. Plain text that changes; nothing here animates. */
+function paintHud() {
+  const g = ghostModel;
+  const hud = $('#ghost-hud');
+  if (!g || !hud) return;
+  hud.hidden = false;
+  const put = (id, text) => { const el = $(id); if (el && el.textContent !== text) el.textContent = text; };
+  put('#hud-bar', String(g.bar()));
+  put('#hud-bars', `of ${g.bars()}`);
+  const miss = $('#ghost-missed');
+  const r = g.review;
+  if (miss) {
+    miss.hidden = !r;
+    if (r && miss.dataset.for !== String(r.until)) {
+      miss.dataset.for = String(r.until);
+      const want = h('b', null, r.want.map(noteName).join(' + ') || '—');
+      miss.replaceChildren(...(r.why === 'wrong note'
+        ? [r.ahead ? 'Next was ' : 'Needed ', want, `  —  you played ${noteName(r.played)}`]
+        : [want, r.why === 'late' ? ' was late' : ' was early']));
+    }
+  }
+  const s = g.score;
+  const loop = $('#hud-loop');
+  loop.hidden = !g.looping;
+  if (g.looping) {
+    put('#hud-loop', `Loop ${g.bar(g.loopA)}–${g.bar(g.loopB - 1e-4)}`
+      + (s.why ? ` · ${s.why}` : s.laps ? ` · ${s.laps} clean` : ''));
+  }
+  // Only where there is an allowance to spend, and something switched on to spend it.
+  const counting = g.looping && g.allow > 0 && !listening && (g.strictNote || (g.strictTime && !g.wait));
+  $('#hud-slips').hidden = !counting;
+  if (counting) put('#hud-slips', `Mistakes ${Math.min(g.slips, g.allow)} of ${g.allow}`);
+  const show = ctx.state?.settings?.ui?.ghost_score !== false && s.started && !listening;
+  $('#hud-score').hidden = !show;
+  if (show) {
+    put('#hud-streak', String(s.streak));
+    const all = s.hits + s.wrong + s.off + s.missed;
+    put('#hud-more', `Best ${s.best} · ${all ? Math.floor((s.hits / all) * 100) : 0}% right`);
+  }
+}
+
 function paintGhost() {
   const g = ghostModel;
   if (!g || !$('#ghost-play')) return;
+  paintHud();
+  if (!g.playing) saveBest();
+  const allow = $('#ghost-allow');
+  if (allow && document.activeElement !== allow) allow.value = String(g.allow);
+  for (const [id, on] of [['#ghost-strict [data-strict=note]', g.strictNote],
+                          ['#ghost-strict [data-strict=time]', g.strictTime && !g.wait],
+                          ['#ghost-score', ctx.state?.settings?.ui?.ghost_score !== false]]) {
+    $(id)?.setAttribute('aria-pressed', String(on));
+    $(id)?.classList.toggle('is-on', on);
+  }
 
   $('#ghost-play').textContent = g.playing ? 'Pause' : 'Play';
   $('#ghost-play').classList.toggle('is-on', g.playing);
@@ -1397,6 +1669,9 @@ function paintGhost() {
   $('#ghost-shift')?.classList.toggle('is-shifted', g.shift !== 0);
   $('#ghost-wait').setAttribute('aria-pressed', String(g.wait));
   $('#ghost-wait').classList.toggle('is-on', g.wait);
+  $('#ghost-listen')?.setAttribute('aria-pressed', String(listening));
+  $('#ghost-listen')?.classList.toggle('is-on', listening);
+  syncListen();
   for (const b of document.querySelectorAll('#ghost-hands .btn')) {
     b.classList.toggle('is-on', b.dataset.hands === g.hands);
   }
@@ -1422,7 +1697,16 @@ function paintGhost() {
     sl.value = String(g.bpm);
     paintSlider(sl);
   }
-  $('#ghost-bpm-v').textContent = String(g.bpm);
+  // Where the piece is off its main tempo, say so: "67 · now 58".
+  const nowBpm = g.bpmNow();
+  $('#ghost-bpm-v').textContent = nowBpm === g.bpm ? String(g.bpm) : `${g.bpm} · now ${nowBpm}`;
+  // Only for a piece whose file writes tempo changes; on any other it would do nothing.
+  const ex = $('#ghost-expression');
+  if (ex) {
+    ex.hidden = !g.hasExpression;
+    ex.setAttribute('aria-pressed', String(g.expression));
+    ex.classList.toggle('is-on', g.expression);
+  }
 
   /* The sentence that explains both knobs at once. Tempo decides how fast the music
      goes; roll speed decides how much of it fits on the glass. Neither number means
@@ -1472,6 +1756,7 @@ function paintGhost() {
      this against the live set and reuses a spare, so re-sending an unchanged array
      costs a Set walk and touches no DOM. */
   ctx.kb.setGhost(g.pending());
+  ctx.kb.setMarks('need', g.review ? g.review.want : []);
   paintSheet();
 }
 
@@ -1621,9 +1906,10 @@ function cancelRollField() {
   const el = document.activeElement;
   if (!ghostModel) return false;
   if (performance.now() - fieldEscAt < 250) return true;
-  if (!['ghost-bar-in', 'ghost-loop-from', 'ghost-loop-to'].includes(el?.id)) return false;
+  if (!['ghost-bar-in', 'ghost-loop-from', 'ghost-loop-to', 'ghost-allow'].includes(el?.id)) return false;
   fieldEscAt = performance.now();
   if (el.id === 'ghost-bar-in') closeGoto();
+  else if (el.id === 'ghost-allow') { el.value = String(ghostModel.allow); el.blur(); }
   else { loopDirty = false; el.blur(); paintGhost(); }
   return true;
 }
@@ -1700,11 +1986,67 @@ document.addEventListener('keyup', (e) => {
 // Closes the SONG, not the screen. You are usually done with a piece long before you
 // are done with the roll.
 $('#ghost-close')?.addEventListener('click', () => stopGhost());
+$('#ghost-listen')?.addEventListener('click', () => setListen(!listening));
+// A hidden window stops the frame loop, so the ghost clock stops -- the sound must too,
+// or it plays on alone and the two are out of step when you come back.
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && listening && ghostModel?.playing) ghostModel.pause();
+});
 $('#ghost-wait')?.addEventListener('click', () => {
   if (!ghostModel) return;
+  // Waiting for you and playing for you cannot both run: Wait wins, and the toggle
+  // below then turns it on from the off that Listen left it in.
+  if (listening) { listenWaitWas = null; setListen(false); }
   const on = ghostModel.setWait(!ghostModel.wait);
   api.post('/api/settings', { ui: { ghost_wait: on } }).catch(() => {});
   if (ctx.state?.settings?.ui) ctx.state.settings.ui.ghost_wait = on;
+});
+$('#ghost-strict')?.addEventListener('click', (e) => {
+  const kind = e.target?.dataset?.strict;
+  const g = ghostModel;
+  if (!kind || !g) return;
+  // Timing means nothing while the song waits for you, so asking for it turns Wait off --
+  // and a lit Wait with Bad timing chosen earlier reads as off, so one press is "on".
+  const on = kind === 'time' ? !(g.strictTime && !g.wait) : !g.strictNote;
+  const ui = { [`ghost_strict_${kind}`]: on };
+  g.setStrict(kind, on);
+  if (kind === 'time' && on && g.wait) {
+    g.setWait(false);
+    ui.ghost_wait = false;
+    toast('Wait is off now, so your timing counts', 'good', 3200);
+  } else if (on && !g.looping) toast('on — it works once you set a loop', 'good', 3200);
+  api.post('/api/settings', { ui }).catch(() => {});
+  if (ctx.state?.settings?.ui) Object.assign(ctx.state.settings.ui, ui);
+});
+$('#ghost-allow')?.addEventListener('change', (e) => {
+  if (!ghostModel) return;
+  const n = ghostModel.setAllow(e.target.value);
+  e.target.value = String(n);
+  api.post('/api/settings', { ui: { ghost_allow: n } }).catch(() => {});
+  if (ctx.state?.settings?.ui) ctx.state.settings.ui.ghost_allow = n;
+});
+$('#ghost-allow')?.addEventListener('keydown', (e) => {
+  // Enter leaves the field, which applies it; Esc puts the old number back first. Kept
+  // from the global Esc chain for the same reason as the loop fields.
+  if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); }
+  if (e.key !== 'Escape') return;
+  e.preventDefault();
+  e.stopPropagation();
+  fieldEscAt = performance.now();
+  e.target.value = String(ghostModel?.allow ?? 0);
+  e.target.blur();
+});
+$('#ghost-score')?.addEventListener('click', () => {
+  const on = ctx.state?.settings?.ui?.ghost_score === false;
+  if (ctx.state?.settings?.ui) ctx.state.settings.ui.ghost_score = on;
+  api.post('/api/settings', { ui: { ghost_score: on } }).catch(() => {});
+  paintGhost();
+});
+$('#ghost-expression')?.addEventListener('click', () => {
+  if (!ghostModel) return;
+  const on = ghostModel.setExpression(!ghostModel.expression);
+  api.post('/api/settings', { ui: { ghost_expression: on } }).catch(() => {});
+  if (ctx.state?.settings?.ui) ctx.state.settings.ui.ghost_expression = on;
 });
 $('#ghost-hands')?.addEventListener('click', (e) => {
   const which = e.target?.dataset?.hands;
@@ -1817,9 +2159,13 @@ $('#roll-page-next')?.addEventListener('click', () => turnPage(1));
    for panic, because the one moment you most need all-notes-off is the moment a
    stuck note is screaming and the cursor happens to be in a search box. */
 export const ACTIONS = [
+  {
+    id: 'view:home', label: 'Home', group: 'Go to', key: 'h',
+    run: () => { location.hash = 'home'; },
+  },
   ...ORDER.map((view, i) => ({
     id: `view:${view}`,
-    label: view[0].toUpperCase() + view.slice(1),
+    label: tabOf(view).label,
     group: 'Go to',
     key: String(i + 1),
     run: () => { location.hash = view; },
@@ -1966,10 +2312,13 @@ window.addEventListener('beforeunload', () => { if (ws) { ws.onclose = null; ws.
   // something you did last week is an app that has taken a decision off you.
   primeLayout(ctx.state);
   pages = validPages(ctx.state?.settings?.ui?.pages);
-  navPinned = !!ctx.state?.settings?.ui?.nav_pinned;
+  // Open with its labels unless you folded it: a strip of unlabelled icons was the
+  // first thing testers could not find their way around.
+  navPinned = ctx.state?.settings?.ui?.nav_pinned ?? true;
+  paintDetail();
   paintNav('');
   for (const problem of ctx.state.errors || []) toast(problem, 'bad', 12000);
   await route();
   connect();
-  if (ctx.state?.settings?.ui && !ctx.state.settings.ui.tour_seen) startTour(ctx);
+  // The tour no longer opens on its own: Home offers it, beside the three ways in.
 })();

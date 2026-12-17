@@ -1178,7 +1178,8 @@ def score_transport(score_id: str, action: str,
     at = (body or {}).get("at")
     bpm = (body or {}).get("bpm")
     if action == "play":
-        return {"ok": True, "transport": player.play(at=at, bpm=bpm)}
+        return {"ok": True, "transport": player.play(
+            at=at, bpm=bpm, expression=(body or {}).get("expression"))}
     if action == "pause":
         return {"ok": True, "transport": player.pause()}
     if action == "stop":
@@ -1554,5 +1555,20 @@ def post_settings(body: dict[str, Any] = Body(...)) -> dict[str, Any]:
 # ------------------------------------------------------------------ frontend
 # Mounted last on purpose: Starlette matches routes in order, so every /api path
 # above wins and this only picks up what is left.
+class _FrontendFiles(StaticFiles):
+    """The frontend with `Cache-Control: no-cache`.
+
+    Without it the browser guesses how long a file stays fresh from its Last-Modified,
+    and a module fetched yesterday can be reused for hours without asking -- so after an
+    update the page ran yesterday's keyboard.js beside today's app.js. no-cache still
+    caches; it only makes the browser check the ETag first, which on loopback is free.
+    """
+
+    async def get_response(self, path: str, scope):  # type: ignore[override]
+        response = await super().get_response(path, scope)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
 if config.FRONTEND_DIR.exists():
-    api.mount("/", StaticFiles(directory=str(config.FRONTEND_DIR), html=True), name="frontend")
+    api.mount("/", _FrontendFiles(directory=str(config.FRONTEND_DIR), html=True), name="frontend")

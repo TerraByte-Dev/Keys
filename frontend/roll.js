@@ -169,6 +169,7 @@ export function createRoll(container) {
       zone: [1, 2, 3, 4, 5, 6].map((i) => v(`--zone-${i}`, '#ffa62b')),
       amber: v('--amber', '#ffa62b'),
       hot: v('--amber-hot', '#ffd08a'),
+      miss: v('--red', '#e5604d'),        // the note a mistake should have been
       guide: v('--hairline', '#2c3037'),
       guideHi: v('--hairline-hi', '#3b4048'),
       panel: v('--panel-0', '#08090a'),
@@ -441,6 +442,15 @@ export function createRoll(container) {
       ctx2d.roundRect(rect.x + 0.5, top + 0.5, Math.max(1, rect.w - 1),
                       Math.max(1, h - 1), r);
       ctx2d.stroke();
+
+      // The one you were meant to play, filled in while a mistake is being shown.
+      if (ghost.review && ghost.review.notes.includes(n)) {
+        ctx2d.globalAlpha = 0.95;
+        ctx2d.fillStyle = palette.miss;
+        ctx2d.beginPath();
+        ctx2d.roundRect(rect.x, top, rect.w, h, r);
+        ctx2d.fill();
+      }
     }
     ctx2d.globalAlpha = 1;
     drawNowLine();
@@ -488,6 +498,14 @@ export function createRoll(container) {
         ctx2d.moveTo(0, y);
         ctx2d.lineTo(W, y);
         ctx2d.stroke();
+        // Its number, at the right-hand end of its line, so the bar falling toward you
+        // is one you can name. The big readout says where you ARE; these say what is next.
+        ctx2d.fillStyle = palette.hot;
+        ctx2d.globalAlpha = 0.5;
+        ctx2d.font = '600 12px system-ui, sans-serif';
+        ctx2d.textAlign = 'right';
+        ctx2d.textBaseline = 'bottom';
+        ctx2d.fillText(String(m.number), W - 12, y - 4);
       }
 
       /* Derived from THIS measure's own signature and clipped to its own end, never

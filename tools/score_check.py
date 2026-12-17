@@ -247,7 +247,7 @@ step("a .mid imports, converted to MusicXML", mid_meta.get("from_midi") is True,
 step("and the .mid you handed it is kept beside the conversion",
      bool(mid_meta.get("source"))
      and (config.DATA_DIR / "scores" / mid_meta["source"]).read_bytes() == midi,
-     "the conversion drops velocity and flattens the tempo map -- it cannot be undone")
+     "the conversion rounds lengths and guesses hands -- it cannot be undone")
 step("that is two files plus a sidecar",
      len(list((config.DATA_DIR / "scores").glob("*"))) == 3,
      str(sorted(p.name for p in (config.DATA_DIR / "scores").glob("*"))))

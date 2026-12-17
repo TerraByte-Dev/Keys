@@ -121,6 +121,38 @@ const GATE_EPS = 0.03;
    than any section worth grinding and far enough above zero to bound the laps. */
 const MIN_LOOP_Q = 0.25;
 
+/* The piece's own tempo changes, as arithmetic. `warp` turns quarter notes into "steady"
+   quarters -- how long they take at the main tempo -- and `unwarp` turns them back.
+   backend/tempo.py has the same sums, because Listen's sound runs on its own clock and
+   the two agree only by walking the same map: change them together. Null for a piece
+   that keeps one tempo. */
+function tempoMap(marks, base) {
+  if (!Array.isArray(marks) || marks.length < 2 || !(base > 0)) return null;
+  const segs = [];
+  for (const [q, bpm] of marks) {
+    const last = segs[segs.length - 1];
+    const w = last ? last.w + (q - last.q) / last.r : 0;
+    segs.push({ q, w, r: Math.max(0.2, Math.min(5, bpm / base)) });
+  }
+  const find = (key, v) => {
+    let lo = 0;
+    let hi = segs.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (segs[mid][key] <= v) lo = mid; else hi = mid - 1;
+    }
+    return segs[lo];
+  };
+  return {
+    warp(q) { const s = find('q', q); return s.w + (q - s.q) / s.r; },
+    unwarp(w) { const s = find('w', w); return s.q + (w - s.w) * s.r; },
+    ratio(q) { return find('q', q).r; },
+  };
+}
+
+const MAX_ALLOW = 20;
+const clampAllow = (n) => Math.max(0, Math.min(MAX_ALLOW, Math.round(+n) || 0));
+
 const DEFAULT_BPM = 100;
 const MIN_BPM = 20;
 const MAX_BPM = 240;
@@ -186,6 +218,12 @@ export function createGhost(payload, opts = {}) {
     else gates.push({ at: n.onset, notes: [n] });
   }
 
+  const written = tempoMap(payload.tempos, +payload.tempo);
+
+  // Told about every judged note. Apart from onChange because a full repaint of the bar
+  // per keystroke is work the frame path should not be doing.
+  const onScore = typeof opts.onScore === 'function' ? opts.onScore : () => {};
+
   const onChange = typeof opts.onChange === 'function' ? opts.onChange : () => {};
 
   const model = {
@@ -224,7 +262,32 @@ export function createGhost(payload, opts = {}) {
     playing: false,
     wait: opts.wait !== false,
     finished: false,
+
+    /* Whether the file writes tempo changes at all, and whether they are followed.
+       `bpm` and `qps` stay the MAIN tempo either way: the roll is drawn from qps, so
+       a ritardando makes the notes fall slower instead of rescaling the picture. */
+    /* How it is going, for the small readout beside the roll. A streak is notes in a row
+       with no wrong key and nothing missed; `best` is the longest, carried in from last
+       time. `laps` counts times round the section without a slip. */
+    score: { hits: 0, wrong: 0, off: 0, missed: 0, streak: 0, best: opts.best | 0, laps: 0, started: false, why: '' },
+    judging: true,                // off while Listen plays the piece for you
+    /* What sends a looping section back to its start, each on its own switch: a key the
+       piece does not ask for, and a key it does ask for struck early or late. */
+    strictNote: !!opts.strictNote,
+    strictTime: !!opts.strictTime,
+    allow: clampAllow(opts.allow),      // how many of those a lap forgives first
+    slips: 0,                           // ...and how many this lap has had
+    /* The mistake being shown before the section restarts, or null: the notes that were
+       wanted, what was played, and which kind it was. The clock stands still meanwhile. */
+    review: null,
+
+    hasExpression: !!written,
+    expression: !!written && opts.expression !== false,
   };
+
+  // Quarter notes between two points, in the time they take. Identity when steady.
+  const span = (from, to) => (model.expression
+    ? written.warp(to) - written.warp(from) : to - from);
 
   let gi = 0;                       // index of the gate the clock is walking toward
   let lastBar = 0;                  // barIndex() at the last onChange, see advance()
@@ -248,6 +311,160 @@ export function createGhost(payload, opts = {}) {
      no gate has consumed yet is simply unspent -- which is the case the timestamp
      version got wrong. */
   const spent = new Set();
+
+  /* --- keeping score ---------------------------------------------------------
+     A key is RIGHT when the piece asks this hand for it about now; EARLY or LATE when it
+     asks for it, but not now; WRONG when it does not ask for it at all; and none of those
+     when it is merely not yours to play (the muted hand's note, or one you already had).
+     Early means the very next thing due: skipping ahead to a later note is a wrong note.
+     With Wait on there is no early or late, because the clock is the one waiting.
+
+     A note never played breaks the streak but restarts nothing: there was no key to blame. */
+  const HIT_S = 0.25;               // how early or late still counts as right, in seconds
+  const OFF_S = 0.75;               // ...and how far off is still that note, mistimed
+  const REVIEW_S = 1.5;             // how long a mistake is shown before the restart
+  const got = new Set();            // notes already played on this pass
+  const ahead = new Set();          // ...and the next lap's first ones, played just before the wrap
+  let mi = 0;                       // the first gate not yet settled as played or missed
+  let clock = 0;                    // seconds of play, for the two timers below
+  let deafUntil = 0;                // a fumble is several keys; it restarts once
+  let slipAt = -1;                  // ...and uses up one of the lap's allowance
+  /* After a restart the clock stands at A until you play its first note. Moving off at once
+     would make that note the easiest one to mistime, and the section a trap. */
+  let poised = false;
+  let lapWhole = false;             // this lap began at A and has had no slip
+
+  const reach = () => HIT_S * model.qps * (model.expression ? written.ratio(model.nowQ) : 1);
+  const unplayed = (gate) => {
+    const need = required(gate);
+    return gate.notes.filter((n) => need.has(n.midi) && !got.has(n)).length;
+  };
+
+  /* Stop on the mistake, if this kind is switched on and there is a section to restart.
+     `gate` is what should have been played; advance() restarts once it has been seen. */
+  function sendBack(on, why, gate, midi) {
+    if (!on || !model.looping || model.nowQ < model.loopA - GATE_EPS || model.nowQ >= model.loopB) return;
+    if (clock - slipAt < 0.2) return;
+    slipAt = clock;
+    model.slips++;
+    if (model.slips <= model.allow) return;
+    const need = gate ? required(gate) : new Set();
+    const notes = gate ? gate.notes.filter((n) => need.has(n.midi)
+      && (why === 'wrong note' ? !got.has(n) : n.midi === midi)) : [];
+    model.review = { notes, want: [...new Set(notes.map((n) => n.midi))], played: midi, why,
+                     ahead: !!gate && gate.at > model.nowQ + reach() * (OFF_S / HIT_S),
+                     until: clock + REVIEW_S };
+    onChange();
+  }
+
+  function goBack() {
+    const { why } = model.review;
+    seek(model.loopA, GATE_EPS);
+    deafUntil = clock + 0.25;
+    poised = !model.wait && gi < gates.length && gates[gi].at <= model.loopA + GATE_EPS
+      && required(gates[gi]).size > 0;
+    model.score.why = why;
+    onChange();
+  }
+
+  function slip() {
+    model.score.streak = 0;
+    lapWhole = false;
+  }
+
+  /* Everything before `q` that is still unplayed has been missed. Only once you have
+     started: watching a piece go by is not failing it. */
+  function settle(q) {
+    let n = 0;
+    for (; mi < gates.length && gates[mi].at < q; mi++) n += unplayed(gates[mi]);
+    if (!n || !model.score.started || !model.judging) return;
+    model.score.missed += n;
+    slip();
+    onScore();
+  }
+
+  /* One key struck. */
+  function judge(midi) {
+    if (!model.playing || !model.judging || model.review || clock < deafUntil) return;
+    const r = reach();
+    const near = [];
+    let i = gi;
+    while (i > 0 && gates[i - 1].at >= model.nowQ - r) i--;
+    for (; i < gates.length && gates[i].at <= model.nowQ + r; i++) near.push(gates[i]);
+    // Waiting for a chord makes it due however far off it is, and playing it early makes
+    // the one after it due.
+    if (model.wait && gi < gates.length) {
+      if (!near.includes(gates[gi])) near.push(gates[gi]);
+      const next = gates[gi + 1];
+      if (next && !near.includes(next) && !unplayed(gates[gi])) near.push(next);
+    }
+    const off = r * (OFF_S / HIT_S);
+    // Round a loop the two ends are neighbours: A's first notes can be struck a hair before
+    // the wrap, and the last ones a hair after it. Neither is a mistake.
+    const tail = [];
+    let early = null;
+    if (model.looping && model.nowQ < model.loopB) {
+      if (model.nowQ + r >= model.loopB) {
+        early = gates.filter((g) => g.at >= model.loopA - GATE_EPS && g.at <= model.loopA + r);
+        near.push(...early);
+      }
+      if (model.nowQ - off <= model.loopA) {
+        tail.push(...gates.filter((g) => g.at >= model.loopB - off && g.at < model.loopB));
+      }
+    }
+    const s = model.score;
+    for (const gate of near) {
+      if (!required(gate).has(midi)) continue;
+      const next = !!early && early.includes(gate);
+      const fresh = gate.notes.filter((n) => n.midi === midi && !(next ? ahead : got).has(n));
+      if (!fresh.length) continue;
+      for (const n of fresh) (next ? ahead : got).add(n);
+      s.started = true;
+      s.hits++;
+      s.streak++;
+      if (s.streak > s.best) s.best = s.streak;
+      if (poised) { poised = false; model.waiting = false; onChange(); }
+      onScore();
+      return;
+    }
+    if ([...near, ...tail].some((gate) => gate.notes.some((n) => n.midi === midi))) return;
+    // The right key at the wrong time?
+    if (!model.wait && !poised) {
+      const mine = (g) => required(g).has(midi) && g.notes.some((n) => n.midi === midi && !got.has(n));
+      const from = model.looping && model.nowQ >= model.loopA - GATE_EPS ? model.loopA - GATE_EPS : -Infinity;
+      const late = gates.find((g) => g.at >= Math.max(from, model.nowQ - off) && g.at < model.nowQ - r && mine(g));
+      let next = gates.find((g) => g.at > model.nowQ - r && unplayed(g));
+      // The last of the lap is done, so what is due next is A's first.
+      if (model.looping && model.nowQ < model.loopB && (!next || next.at >= model.loopB - GATE_EPS)) {
+        next = model.nowQ + off >= model.loopB ? gates.find((g) => g.at >= model.loopA - GATE_EPS) : null;
+        if (next && !required(next).has(midi)) next = null;
+      } else if (next && (next.at > model.nowQ + off || !mine(next))) next = null;
+      const gate = late || next;
+      if (gate) {
+        // A late one was already counted when its time ran out.
+        if (!late) s.off++;
+        for (const n of gate.notes) if (n.midi === midi) got.add(n);
+        s.started = true;
+        slip();
+        sendBack(model.strictTime, late ? 'late' : 'early', gate, midi);
+        onScore();
+        return;
+      }
+    }
+    s.started = true;
+    s.wrong++;
+    slip();
+    // What it wanted instead: the first thing still unplayed, or A's first when the lap is done.
+    const wanted = (g) => unplayed(g) && (!model.looping || g.at < model.loopB - GATE_EPS);
+    sendBack(model.strictNote, 'wrong note',
+      (model.wait ? gates.slice(gi).find(wanted) : gates.find((g) => g.at >= model.nowQ - r && wanted(g)))
+        || gates.find((g) => g.at >= model.loopA - GATE_EPS), midi);
+    onScore();
+  }
+
+  function freshScore() {
+    Object.assign(model.score, { hits: 0, wrong: 0, off: 0, missed: 0, streak: 0, laps: 0, started: false, why: '' });
+  }
 
   /* Which notes of a gate this hand actually has to play. A gate the muted hand owns
      entirely comes back empty and is passed straight through, which is what makes
@@ -374,6 +591,9 @@ export function createGhost(payload, opts = {}) {
        tempo on a different monitor, while the readout confidently prints 120. Draining
        `left` in a loop also lets several gates pass in one frame, which is what a muted
        hand's auto-passed gates need. */
+    clock += dt;
+    if (model.review) { if (clock >= model.review.until) goBack(); return; }
+    if (poised) { if (!model.waiting) { model.waiting = true; onChange(); } return; }
     let left = dt * model.qps;
 
     while (left > 0) {
@@ -382,7 +602,7 @@ export function createGhost(payload, opts = {}) {
          the loop you play on, inside it you wrap. Without that guard a scrub click
          past B is silently undone on the very next frame. */
       const inLap = model.looping && model.nowQ < model.loopB;
-      const roomB = inLap ? model.loopB - model.nowQ : Infinity;
+      const roomB = inLap ? span(model.nowQ, model.loopB) : Infinity;
       let gate = model.wait && gi < gates.length ? gates[gi] : null;
       /* A gate a chord's width before B is the NEXT bar's downbeat, played a hair
          early by a performance-timed file -- the same rule seek()'s slack applies at
@@ -390,18 +610,22 @@ export function createGhost(payload, opts = {}) {
          downbeat. Waited on here instead, the clock froze on a bar outside the
          section, every lap, and the section's own first chord was never asked for. */
       if (gate && inLap && model.loopB < total && gate.at >= model.loopB - GATE_EPS) gate = null;
-      const room = gate ? Math.max(0, gate.at - model.nowQ) : Infinity;
+      const room = gate ? Math.max(0, span(model.nowQ, gate.at)) : Infinity;
 
       /* Ties go to B. A gate written exactly on the section's end belongs to the next
          lap; wait for it here instead and the loop deadlocks with no way out but
          Clear. */
       if (roomB <= room && left >= roomB) {
         left -= roomB;
+        if (!model.wait) settle(model.loopB - GATE_EPS);
+        if (lapWhole && model.score.started && model.judging) { model.score.laps++; model.score.why = ''; onScore(); }
         /* seek() IS the wrap. It re-arms the gate index, bumps `seq` so the roll's
            forward-only cursors rebuild, and spends what is held -- which is what stops
            a section that begins and ends on the same pitch from having its first gate
            opened for free by the hand you finished the last lap with. */
+        const carried = [...ahead];
         seek(model.loopA, GATE_EPS);
+        for (const n of carried) got.add(n);
         continue;                     // and the rest of the step is played from A
       }
 
@@ -428,15 +652,21 @@ export function createGhost(payload, opts = {}) {
       }
 
       if (model.waiting) { model.waiting = false; onChange(); }
-      model.nowQ += left;
+      if (model.expression) {
+        const to = written.unwarp(written.warp(model.nowQ) + left);
+        // Rounding must not carry it onto B without wrapping: past B plays on.
+        model.nowQ = inLap ? Math.min(to, model.loopB - 1e-9) : to;
+      } else model.nowQ += left;
       left = 0;
       // Free-running past gates keeps the index honest, so turning wait mode on
       // mid-piece stops at the next chord rather than rewinding to an old one.
       while (gi < gates.length && gates[gi].at <= model.nowQ) gi++;
     }
+    if (model.wait) mi = Math.max(mi, gi); else settle(model.nowQ - reach());
 
     if (model.nowQ >= total) {
       model.nowQ = total;
+      if (!model.wait) settle(Infinity);
       model.playing = false;
       model.finished = true;
       onChange();
@@ -466,6 +696,14 @@ export function createGhost(payload, opts = {}) {
     let i = 0;
     while (i < gates.length && gates[i].at < model.nowQ - slack) i++;
     arm(i);
+    mi = i;
+    got.clear();
+    ahead.clear();
+    poised = false;
+    model.review = null;
+    model.slips = 0;
+    slipAt = -1;
+    lapWhole = model.looping && Math.abs(model.nowQ - model.loopA) < 1e-6;
     spendHeld();
     lastBar = barIndex(here());
     onChange();
@@ -515,8 +753,10 @@ export function createGhost(payload, opts = {}) {
        in the middle of you working something out. */
     skip() {
       if (gi >= gates.length) return false;
+      if (model.score.started && unplayed(gates[gi])) { slip(); onScore(); }
       consume(gates[gi]);            // treat it as played, so held keys do not re-open it
       arm(gi + 1);
+      poised = false;
       model.waiting = false;
       // The playhead is NOT jumped to the next chord. Releasing the gate is enough:
       // time resumes from here and flows through whatever rest comes next at the
@@ -532,6 +772,7 @@ export function createGhost(payload, opts = {}) {
     setLoopA() { return markLoop('A', here()); },
     setLoopB() { return markLoop('B', here()); },
     clearLoop() {
+      model.review = null;
       model.loopA = 0;
       model.loopB = 0;
       model.looping = false;
@@ -539,7 +780,7 @@ export function createGhost(payload, opts = {}) {
     },
 
     play() {
-      if (model.finished) seek(0);
+      if (model.finished) { seek(0); freshScore(); }
       model.playing = true;
       spendHeld();
       onChange();
@@ -552,6 +793,28 @@ export function createGhost(payload, opts = {}) {
       model.qps = model.bpm / 60;
       onChange();
       return model.bpm;
+    },
+
+    /* Which mistakes start a looping section again: 'note', 'time'. */
+    setStrict(kind, on) {
+      const key = kind === 'time' ? 'strictTime' : 'strictNote';
+      model[key] = !!on;
+      onChange();
+      return model[key];
+    },
+    /* Mistakes a lap forgives before it restarts. 0 is the first one. */
+    setAllow(n) { model.allow = clampAllow(n); onChange(); return model.allow; },
+    setJudging(on) { model.judging = !!on; onChange(); return model.judging; },
+
+    setExpression(on) {
+      model.expression = model.hasExpression && !!on;
+      onChange();
+      return model.expression;
+    },
+
+    /* The tempo at the playhead right now, changes included. */
+    bpmNow() {
+      return Math.round(model.bpm * (model.expression ? written.ratio(model.nowQ) : 1));
     },
 
     setHands(which) {
@@ -568,6 +831,7 @@ export function createGhost(payload, opts = {}) {
 
     setWait(on) {
       model.wait = !!on;
+      poised = false;
       if (!model.wait) model.waiting = false;
       else spendHeld();          // arriving at a gate mid-hold must not be free
       onChange();
@@ -612,7 +876,10 @@ export function createGhost(payload, opts = {}) {
          stays spent. The gate then refuses a note you demonstrably played. `on` is the
          one field that means "struck" and cannot mean anything else; `off` is the
          field that must never be trusted, because pedal-decay fades ride in it. */
-      if (f.on) for (const ev of f.on) spent.delete(ev[0]);
+      if (f.on) {
+        for (const ev of f.on) spent.delete(ev[0]);
+        for (const ev of f.on) judge(ev[0]);
+      }
 
       if (!f.held) return;
       const down = f.held;
@@ -717,6 +984,7 @@ export function createGhost(payload, opts = {}) {
        the section can sit a hair before it. Restart and "play the section I just set"
        both mean this, so they share it rather than each seeking A bare. */
     restart() {
+      if (!model.looping) freshScore();
       seek(model.looping ? model.loopA : 0, GATE_EPS);
     },
   });

@@ -9,8 +9,8 @@ copy yours.
 A .mid is the one exception, and it is handled by keeping BOTH. The library stores the
 MusicXML it was converted into, because everything downstream speaks MusicXML, and the
 original .mid beside it, because the conversion is lossy in ways that only matter later
--- velocity is dropped outright, a tempo map collapses to one number, and a single-track
-file has its hands guessed. Nothing reads the original yet. It is there so that the
+-- lengths are rounded to ones that can be written down, and a single-track file has its
+hands guessed. Nothing reads the original yet. It is there so that the
 decision to convert stays reversible.
 
 Alongside each file is a small JSON sidecar with what backend/score.py read out of it
@@ -160,7 +160,7 @@ class Library:
         # The .mid you actually imported, kept beside the conversion.
         #
         # Converting is a ONE-WAY DOOR, and a quiet one: the MusicXML that comes out
-        # carries no velocity at all, one tempo where the file may have had a map, and
+        # has lengths rounded to writable ones, and
         # staves that were guessed when the file had a single track. None of that
         # matters to an engraver and all of it matters to anything that ever wants to
         # follow a performance. Throwing the source away costs nothing today and cannot

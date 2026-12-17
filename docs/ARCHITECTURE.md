@@ -247,6 +247,25 @@ sized, as bricks: a sized 4 or 8 from 0.15 becomes a 3 or a 6. The rest of a sav
 its view authored when it was saved, so those panels take what their view authors today (a 0.15 Tools
 saved as 4+8 by someone who only dragged a panel draws as today's 6+6, not 3+9).
 
+### Tabs: by what you came to do (0.17)
+
+Up to 0.16 a tab *was* a view, so the nav said where a panel was written rather than what
+it was for: Practice opened on Jam, Chords & scales sat in Tools beside the pedal, the
+metronome was four panels into Play. Since 0.17 the six tabs (`frontend/tabs.js`) are
+**Play, Learn, Practice, Create, Progress and Setup**, and each mounts one or more views
+stacked down the stage, showing only the panels that belong there -- the same mechanism as
+a page, below, so no view knows. A pane's layout saves under `tab:<tab>:<view>`.
+
+Each pane also lists the panels **Simple** leaves out (`ui.detail`, the Simple / Full switch
+in the rail): the ones that refine a sound or a drill rather than do it. Switching hides or
+shows them in place, with no remount. **Home** (`views/home.js`) is where a launch lands
+unless `ui.start_on` is `last`: three doors, one per kind of player, each a tab. The
+metronome's start/stop and tempo live in the rail on every tab.
+
+`#view/<id>` still mounts a single view whole, the way every tab used to. It is not in the
+nav; `ui_check` audits each view's own panels through it, and the 0.16 hashes (`#tools`,
+`#layers`, `#stats`, `#settings`) redirect to the tab that holds their panels now.
+
 ### Pages: whole views, mounted side by side
 
 A **page** is a tab you build yourself (`frontend/pages.js`), and it is made of the four

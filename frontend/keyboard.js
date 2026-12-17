@@ -210,6 +210,7 @@ class Keyboard {
     this._highlight = new Set();
     this._highlightSpare = new Set();
     this._owners = new Map();          // owner -> Set of midi, see setHighlight()
+    this._pcOwners = new Map();        // owner -> Set of pitch classes, see setHighlightPcs()
     this._ghost = new Set();
     this._ghostSpare = new Set();
     this._dead = new Set();
@@ -299,7 +300,8 @@ class Keyboard {
       text.setAttribute('class', cls);
       text.setAttribute('x', (x + w / 2).toFixed(2));
       text.setAttribute('y', (isWhite ? WHITE_H - 9 : BLACK_H - 7).toFixed(2));
-      const name = noteName(n);
+      // A black key is too narrow for "C#4"; its octave is the white key beside it.
+      const name = isWhite ? noteName(n) : NOTE_NAMES[pc];
       text.textContent = name;
       labels.appendChild(text);
       this._label[n] = text;
@@ -421,20 +423,49 @@ class Keyboard {
      Not on the frame path: written on a click or a range change, never per frame. */
   setHighlight(midiArray, owner = 'main') {
     if (this._destroyed) return;
+    this._pcOwners.delete(owner);      // a list of keys replaces a pitch-class highlight
+    this._fillOwner(owner, midiArray || []);
+    this._paintHighlight();
+  }
+
+  /* A highlight by PITCH CLASS -- "every C, E and G" rather than a list of keys. Unlike
+     setHighlight it survives setRange(): the keys are re-derived for the new range on the
+     rebuild, so a scale stays lit when the keyboard is redrawn with no one to repaint it. */
+  setHighlightPcs(pcs, owner = 'main') {
+    if (this._destroyed) return;
+    const set = new Set();
+    for (const p of pcs || []) set.add((((p | 0) % 12) + 12) % 12);
+    if (set.size) this._pcOwners.set(owner, set);
+    else this._pcOwners.delete(owner);
+    this._fillOwner(owner, this._keysOf(set));
+    this._paintHighlight();
+  }
+
+  _keysOf(pcSet) {
+    const keys = [];
+    for (let n = this.low; n <= this.high; n++) if (pcSet.has(n % 12)) keys.push(n);
+    return keys;
+  }
+
+  _fillOwner(owner, list) {
     let own = this._owners.get(owner);
     if (!own) this._owners.set(owner, (own = new Set()));
     own.clear();
-    const list = midiArray || [];
     for (let i = 0; i < list.length; i++) {
       const n = list[i] | 0;
       if (this._el[n]) own.add(n);
     }
-    this._paintHighlight();
   }
 
-  clearHighlights() {
+  /* `keep` names owners that outlive a tab change -- the scale you picked stays lit
+     wherever you go until you turn it off. */
+  clearHighlights(keep = []) {
     if (this._destroyed) return;
-    for (const own of this._owners.values()) own.clear();
+    for (const [owner, own] of this._owners) {
+      if (keep.includes(owner)) continue;
+      own.clear();
+      this._pcOwners.delete(owner);
+    }
     this._paintHighlight();
   }
 
@@ -583,6 +614,9 @@ class Keyboard {
     this.high = hi;
     this._build();
     this.setLabels(this._labels);
+    // Pitch-class highlights are a state of the music, not of the drawing: re-derive them.
+    for (const [owner, set] of this._pcOwners) this._fillOwner(owner, this._keysOf(set));
+    if (this._pcOwners.size) this._paintHighlight();
     // The pedal is a state of the instrument, not of the drawing, so it survives.
     if (this._sustain) this._svg.classList.add('kb--sustain');
     for (const name of this._modes) this._svg.classList.add('kb--' + name);

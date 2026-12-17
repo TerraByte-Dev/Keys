@@ -79,7 +79,7 @@ application folder — are not touched by any of it.
   `soundfonts/GeneralUser-GS.sf2`.
 - A class-compliant USB MIDI keyboard. Developed and measured against a **Yamaha P-71B**, and 88 keys
   (MIDI 21–108) is what Keys assumes until you say otherwise. **Any size works**: tell it what you have in
-  **Sound → Your keyboard** — pick 25/32/37/49/61/73/76/88, set a custom range, or press your lowest and
+  **Setup → Your keyboard** — pick 25/32/37/49/61/73/76/88, set a custom range, or press your lowest and
   highest key and let it work them out. Everything follows from that answer: what gets drawn, how far a scale
   runs, where sight reading puts its notes, and what happens when you open a piece written for more keys than
   you own.
@@ -95,7 +95,10 @@ python -m venv .venv
 ```
 
 That's the whole setup. The browser opens on its own, the MIDI port binds itself, and unplugging the piano and
-plugging it back in needs no restart. `1`–`6` switch views, `7`–`9` open pages you build yourself, `M` toggles
+plugging it back in needs no restart. Keys opens on **Home**, which asks what you are here to do (just play, learn something, or work on
+your playing) and sends you to the tab for it. `1`–`6` are the tabs (Play, Learn, Practice, Create, Progress,
+Setup), `H` is Home, `7`–`9` open pages you build yourself, **Simple / Full** in the top bar decides how much
+each tab shows, `M` (or the tempo in the top bar) toggles
 the metronome, `Esc` is panic.
 
 > **FluidSynth somewhere else?** Set `KEYS_FLUIDSYNTH_BIN` to its `bin` directory. Everything else you'd want to
@@ -117,7 +120,7 @@ the metronome, `Esc` is panic.
 - **Jam — the band plays, you solo** — Keys plays drums, bass and chords (Ballad, Pop, Lo-fi, Rock or Shuffle, at any tempo) through the progressions songs are actually built on: the pop four, the fifties, ii–V–I, Pachelbel, the anime "royal road", the Andalusian walk. Each is played twice, sometimes with one chord swapped for a neighbour that shares two notes, and the next is chosen by how well it follows, so it never loops and never lurches. A one-octave strip, mirrored on the keyboard in every octave, lights what sounds good over the chord playing now: the chord bright, the notes that add colour dim, nothing lit for a note that rubs (the one a half step above a chord note). The set holds still for the whole chord. Two beats before a change it shows the way across: the next chord outlined, the notes both chords share marked, and one key pulsing where to land, chosen once from where your hand is. The band runs on FluidSynth's sequencer clock, on its own channels, so it never drifts and never fights your notes. Drums, bass and chords switch on and off on their own, and the bass and the chords can each take another sound.
 - **A level you pick, and a scale you can hold onto** — **Level** 1 is one common loop over and over, 2 the common four-chord loops, 3 the whole songbook, and 4 changes key by a fifth every second phrase, saying so before it lands, so you have to change scales in real time. Nothing is unlocked; you pick. **Scale** pins the key's scale, its pentatonic or its blues over the whole key, as an outline on every key of it: outline is *in your scale*, fill is *good on this chord*. Under a pentatonic or blues pin the band only plays chords the pin does not rub, so every outlined key is safe on every chord.
 - **More ways to jam** — *Modal*: a two-chord vamp in Dorian, Mixolydian, Lydian, Aeolian or Phrygian, all on the white keys, with the one note that gives the mode its colour ringed. *Blues*: the 12-bar form (and the quick change, and a minor blues) on a shuffle, judged against the blues rather than the key, so the blue note is colour instead of "outside"; its four levels run from a two-chord vamp to a 12-bar with a turnaround that moves. *My chords*: write a loop of two to eight chords, picked by root and quality, and each is judged against the key when it is in it and against its own scale, marked out of key, when it is not. *Answer*: the band plays a two-bar question that ends up in the air, and you answer it, ending on a home note. *Echo*: the band plays a one-bar lick on vibraphone and you play it back, in any octave; the licks grow a note after two clean echoes and shrink after two misses. The band's own melody lights the keys as it plays, with the guide up.
-- **Pages you build yourself** — under the six tabs, **+ New page** makes a tab out of the panels Play, Practice, Layers and Tools already have: Jam beside the scale highlighter and Chords & scales, say. Start from *Solo practice*, *Everything* or *Blank*, tick the panels, pick one to three columns. Each tab's view is mounted whole into its pane, so every panel works exactly as it does at home. Up to six pages, the first three on `7`, `8` and `9`.
+- **Pages you build yourself** — under the six tabs, **+ New page** makes a tab out of any of the panels the tabs already have: Jam beside the scale highlighter and Chords & scales, say. Start from *Solo practice*, *Everything* or *Blank*, tick the panels, pick one to three columns. Each tab's view is mounted whole into its pane, so every panel works exactly as it does at home. Up to six pages, the first three on `7`, `8` and `9`.
 - **Exercises you can pick up** — scales in any key and mode, one hand or both, parallel or contrary; arpeggios with inversions; sight reading. Hands-together steps carry both notes, so the spread between your hands is measured directly — the thing most people plateau on and nobody else surfaces.
 - **A practice clock that doesn't flatter you** — time is credited *between consecutive notes*, capped at a grace window, so "34 minutes" means minutes with your hands on the keys and not minutes with the app open. Streaks, a 90-day calendar, and a per-key heatmap of what you actually use.
 - **A metronome on the audio clock** — clicks are scheduled on FluidSynth's sequencer, driven by the render thread, so they cannot drift against the sound. Tempo ramp with a one-key setback when you miss. It measures **drift**, not just per-beat error — players hold even spacing while the whole tempo slides, and that's the failure mode worth seeing.
@@ -208,7 +211,7 @@ Audio output → Shared** hands it back. To keep 3 ms *and* your music, pin Keys
 Closing Keys always releases the device.
 
 **Every note has the same velocity.** That's the instrument, not the app: most digital pianos ship with a Touch
-Sensitivity setting that transmits a constant velocity regardless of how hard you play. The **Play → Touch
+Sensitivity setting that transmits a constant velocity regardless of how hard you play. The **Setup → Touch
 response** meter tells you live, and on a Yamaha P-45/P-71 the fix is to hold `[GRAND PIANO/FUNCTION]` and press
 the white key immediately left of middle C.
 
