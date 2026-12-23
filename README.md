@@ -233,8 +233,8 @@ Keys is up — close it first, or pass `--force` if you know what you're doing.
 .venv\Scripts\python tools\frontend_check.py    # every ES module parses; needs Node for the syntax pass
 ```
 
-The full suite is twenty-three checks; the eighteen that need nothing plugged in and no browser carry 1,249
-assertions between them (`ui_check` also wants Playwright, and the four that open the audio device want it free).
+The full suite is twenty-four checks; the eighteen that need nothing plugged in and no browser carry 1,249
+assertions between them (`ui_check` and `first_song_check` also want Playwright, and the four that open the audio device want it free).
 See [`CONTRIBUTING.md`](CONTRIBUTING.md). There is no
 bundler, no transpiler and no `node_modules` — editing `frontend/` and reloading the page is the whole loop.
 
