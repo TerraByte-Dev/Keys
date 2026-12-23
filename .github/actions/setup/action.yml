@@ -1,0 +1,23 @@
+name: Set up Keys
+description: Python, FluidSynth, the SoundFont and a sound card that isn't there
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v7
+      with:
+        python-version: "3.11"
+        cache: pip
+    - shell: pwsh
+      run: |
+        function Fetch($url, $to, $sha) {
+          Invoke-WebRequest $url -OutFile $to -MaximumRetryCount 4 -RetryIntervalSec 5
+          if ((Get-FileHash $to -Algorithm SHA256).Hash -ne $sha) { throw "$to is not the file we expected" }
+        }
+        Fetch "https://github.com/FluidSynth/fluidsynth/releases/download/v2.5.7/fluidsynth-v2.5.7-win10-x64-cpp11.zip" "$env:RUNNER_TEMP\fs.zip" "fd40c259c56afd6c9ed02ca6c543f896524ade2e3eada28894df7839794f24c9"
+        Expand-Archive "$env:RUNNER_TEMP\fs.zip" "$env:RUNNER_TEMP\fs"
+        New-Item -ItemType Directory -Force C:\tools\fluidsynth | Out-Null
+        Move-Item "$env:RUNNER_TEMP\fs\fluidsynth-v2.5.7-win10-x64-cpp11\bin" C:\tools\fluidsynth\bin
+        Fetch "https://raw.githubusercontent.com/mrbumpy409/GeneralUser-GS/684543d5e5efaef08d02be50dcda8d552478fa60/GeneralUser-GS.sf2" soundfonts\GeneralUser-GS.sf2 "9575028c7a1f589f5770fccc8cff2734566af40cd26ed836944e9a5152688cfe"
+        pip install -r requirements.txt
+    # Hosted runners have no sound card, and Keys is right to refuse to run without one.
+    - uses: LABSN/sound-ci-helpers@8d23f568d34e481a2ce2bc94445795476d29b53a # v1.0.5

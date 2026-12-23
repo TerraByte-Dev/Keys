@@ -1,0 +1,90 @@
+# Every check that needs no piano, then the real Windows build, launched and made to play a
+# chord. A tag also leaves a DRAFT release with the three files on it: publishing stays a
+# person's click (docs/PACKAGING.md).
+name: Windows
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHONUTF8: "1"
+  KEYS_FLUIDSYNTH_BIN: C:\tools\fluidsynth\bin
+
+jobs:
+  checks:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: logic
+            run: arranger backing exercise frontend ghost jam midi midi_ports music paths pedal score security store theory timing titlebar userdata
+          # These open the sound card. audio_check is left out: its last step needs a real piano.
+          - name: sound
+            run: engine pipeline looper
+          - name: first song
+            run: first_song
+            browser: true
+          - name: interface
+            run: ui
+            browser: true
+    name: checks (${{ matrix.name }})
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - if: matrix.browser
+        run: |
+          pip install playwright
+          python -m playwright install chromium
+      - name: Run
+        shell: bash
+        run: |
+          failed=""
+          for c in ${{ matrix.run }}; do
+            echo "::group::$c"
+            python "tools/${c}_check.py" || failed="$failed $c"
+            echo "::endgroup::"
+          done
+          if [ -n "$failed" ]; then echo "::error::failed:$failed"; exit 1; fi
+
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write        # a draft release, on a tag only
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - run: pip install pyinstaller
+      - name: Inno Setup
+        run: if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup --no-progress -y }
+      - run: python tools\build_exe.py
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Keys
+          path: |
+            dist/Keys-*.zip
+            dist/Keys-*.sha256
+            dist/Keys-Setup-*.exe
+          if-no-files-found: error
+      - name: Draft the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          test -f "dist/Keys-$v-win-x64.zip" || { echo "::error::tag $GITHUB_REF_NAME, but backend/version.py says otherwise"; exit 1; }
+          gh release create "$GITHUB_REF_NAME" dist/Keys-*.zip dist/Keys-*.sha256 dist/Keys-Setup-*.exe --draft --verify-tag --title "Keys $v" --generate-notes
