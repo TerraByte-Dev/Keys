@@ -87,4 +87,5 @@ jobs:
         run: |
           v="${GITHUB_REF_NAME#v}"
           test -f "dist/Keys-$v-win-x64.zip" || { echo "::error::tag $GITHUB_REF_NAME, but backend/version.py says otherwise"; exit 1; }
-          gh release create "$GITHUB_REF_NAME" dist/Keys-*.zip dist/Keys-*.sha256 dist/Keys-Setup-*.exe --draft --verify-tag --title "Keys $v" --generate-notes
+          test -f "docs/releases/$v.md" || { echo "::error::write docs/releases/$v.md first: people read it before they download"; exit 1; }
+          gh release create "$GITHUB_REF_NAME" dist/Keys-*.zip dist/Keys-*.sha256 dist/Keys-Setup-*.exe --draft --verify-tag --title "Keys $v" --notes-file "docs/releases/$v.md"
