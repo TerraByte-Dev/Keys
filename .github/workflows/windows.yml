@@ -37,8 +37,26 @@ jobs:
           - name: first song
             run: first_song
             browser: true
-          - name: interface
+          # Seventeen minutes of clicking as one job, so it goes in five at once.
+          - name: screens
             run: ui
+            args: --only audits
+            browser: true
+          - name: tabs, jam, songs
+            run: ui
+            args: --only tabs,jam,jam_fit,transport
+            browser: true
+          - name: page builder
+            run: ui
+            args: --only pages,pages_fix,nav
+            browser: true
+          - name: panel widths
+            run: ui
+            args: --only resize
+            browser: true
+          - name: panel folding
+            run: ui
+            args: --only folding
             browser: true
     name: checks (${{ matrix.name }})
     steps:
@@ -54,7 +72,7 @@ jobs:
           failed=""
           for c in ${{ matrix.run }}; do
             echo "::group::$c"
-            python "tools/${c}_check.py" || failed="$failed $c"
+            python "tools/${c}_check.py" ${{ matrix.args }} || failed="$failed $c"
             echo "::endgroup::"
           done
           if [ -n "$failed" ]; then echo "::error::failed:$failed"; exit 1; fi
