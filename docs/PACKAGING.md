@@ -25,11 +25,12 @@ All names come from `VERSION` in `backend/version.py`, so the zip cannot claim a
 version the app does not.
 
 **A release, without your own machine:** write `docs/releases/<version>.md` (what a player gets,
-in their words), set `VERSION`, merge, then push the tag `v<version>`. GitHub builds it on Windows
-(`.github/workflows/windows.yml`), runs the build's own checks, and leaves a **draft** release with
-the three files and those notes. Download it from there, play it on a real piano, then press
-Publish: that click is a person's, on purpose. Until then no copy of Keys is told about it. Every
-pull request leaves the same three files on its run page, under *Artifacts*.
+in their words), set `VERSION`, and merge. Then on GitHub: *Actions → Windows → Run workflow*, tick
+**Draft a release**. It builds on Windows (`.github/workflows/windows.yml`), runs the build's own
+checks, and leaves a **draft** release with the three files and those notes. Download it from
+there, play it on a real piano, then press Publish: that click is a person's, on purpose, and it
+makes the tag. Until then no copy of Keys is told about it. Every pull request leaves the same
+three files on its run page, under *Artifacts*.
 
 The "no wrapper folder" rule is a **gate, not an assertion**: `dist/Keys` is checked for
 exactly those two entries *before* anything is written, and the zip is deleted again if it

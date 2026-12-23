@@ -1,14 +1,18 @@
 # Every check that needs no piano, then the real Windows build, launched and made to play a
-# chord. A tag also leaves a DRAFT release with the three files on it: publishing stays a
-# person's click (docs/PACKAGING.md).
+# chord. Run it by hand with "Draft a release" ticked and it also leaves a DRAFT release with the
+# three files on it: publishing stays a person's click (docs/PACKAGING.md).
 name: Windows
 
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      release:
+        description: Draft a release of this version
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -81,7 +85,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 30
     permissions:
-      contents: write        # a draft release, on a tag only
+      contents: write        # the draft release, only when asked for
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
@@ -98,12 +102,13 @@ jobs:
             dist/Keys-Setup-*.exe
           if-no-files-found: error
       - name: Draft the release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: inputs.release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          v="${GITHUB_REF_NAME#v}"
-          test -f "dist/Keys-$v-win-x64.zip" || { echo "::error::tag $GITHUB_REF_NAME, but backend/version.py says otherwise"; exit 1; }
+          zip=$(basename dist/Keys-*-win-x64.zip); v="${zip#Keys-}"; v="${v%-win-x64.zip}"
           test -f "docs/releases/$v.md" || { echo "::error::write docs/releases/$v.md first: people read it before they download"; exit 1; }
-          gh release create "$GITHUB_REF_NAME" dist/Keys-*.zip dist/Keys-*.sha256 dist/Keys-Setup-*.exe --draft --verify-tag --title "Keys $v" --notes-file "docs/releases/$v.md"
+          if gh release view "v$v" >/dev/null 2>&1; then echo "::error::v$v is out, or drafted already: change VERSION"; exit 1; fi
+          # GitHub makes the tag when the draft is published, on the commit built here.
+          gh release create "v$v" dist/Keys-*.zip dist/Keys-*.sha256 dist/Keys-Setup-*.exe --draft --target "$GITHUB_SHA" --title "Keys $v" --notes-file "docs/releases/$v.md"
