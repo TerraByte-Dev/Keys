@@ -293,6 +293,11 @@ DEFAULTS: dict[str, Any] = {
            # readout; the longest
            # streak on each song, by title.
            "ghost_strict_note": False, "ghost_strict_time": False, "ghost_allow": 0, "ghost_score": True, "ghost_best": {},
+           # Play the roll on the computer's own keys. None: whenever no MIDI keyboard is
+           # connected. True or False once you have pressed the button yourself.
+           "computer_keys": None,
+           # The roll's bar: None follows Simple/Full, True/False once you press More.
+           "roll_more": None,
            "update_check_on_launch": True,
            # 0.17: launch on Home ("home") or the tab you left ("last"); last_tab is
            # that tab. detail is unset until you pick, so Home's first door can choose.

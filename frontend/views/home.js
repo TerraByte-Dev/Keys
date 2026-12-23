@@ -5,12 +5,17 @@
  * Play's eight panels, and the first-run tour opened on top of that: 18 chapters
  * before a note. Home asks one question instead, and each answer is a tab.
  *
+ * Under the doors is a shorter way in: four songs that come with Keys, one click from
+ * playing. A first launch used to have nothing to play until you found a MIDI file.
+ *
  * It is not a dashboard and it measures nothing. It is also skippable: "Open where I
  * left off" makes a launch go straight to your last tab (ui.start_on). */
 
 import { api, h, toast } from '../ui.js';
 import { startTour } from '../tour.js';
 import { tabOf } from '../tabs.js';
+import { startGhost } from '../app.js';
+import { listStarters, openStarter } from '../starters.js';
 
 const ICON = {
   play: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M8 5v8M12 5v8M16 5v8M6.5 13h3M10.5 13h3M14.5 13h3"/>',
@@ -48,6 +53,33 @@ function svg(paths) {
     'image/svg+xml').documentElement;
 }
 
+/* Filled when the list arrives, and gone if there is none: a missing folder should cost
+   you the row, not leave an empty box. */
+function songsRow() {
+  const list = h('div.home__songs', null);
+  const el = h('section.home__play', { 'aria-label': 'Songs to play now', hidden: true },
+    h('h2.home__h2', null, 'Or play a song now'),
+    h('p.home__sub', null, 'It waits for you at every note. No piano? Your computer keys work too.'),
+    list);
+  const open = async (s, btn) => {
+    btn.disabled = true;
+    try {
+      const { payload, meta } = await openStarter(s.id);
+      startGhost(payload, meta, { play: true });
+    } catch (err) { toast(err.message, 'bad', 9000); }
+    btn.disabled = false;
+  };
+  listStarters().then((songs) => {
+    list.append(...songs.map((s) => h('button.home__song', {
+      type: 'button', 'data-song': s.id, onclick: (e) => open(s, e.currentTarget),
+    },
+      h('span.home__stitle', null, s.title),
+      h('span.home__sline', null, s.learn))));
+    el.hidden = !songs.length;
+  }).catch(() => {});
+  return el;
+}
+
 export default {
   mount(root, ctx) {
     const ui = ctx.state?.settings?.ui || {};
@@ -80,6 +112,7 @@ export default {
           h('span.home__dtitle', null, d.title),
           h('span.home__line', null, d.line),
           h('span.home__goto', null, `Open ${tabOf(d.tab).label} →`)))),
+      songsRow(),
       h('div.home__more', null,
         last ? h('button.btn', { type: 'button', id: 'home-resume', onclick: () => { location.hash = last.id; } },
           `Pick up where you left off: ${last.label}`) : null,

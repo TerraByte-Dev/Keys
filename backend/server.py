@@ -43,11 +43,11 @@ from .band import STYLES as BAND_STYLES, Band
 from .hub import BEND, CONTROL, NOTE_OFF, NOTE_ON, Hub
 from .looper import LoopStation
 from .metronome import Metronome
-from .midi_in import MidiInput
+from .midi_in import MidiInput, play_key
 from .practice import PracticeClock
 from .score import ScoreError
 from .scoreplay import ScorePlayer
-from . import scores as scores_mod
+from . import scores as scores_mod, starters
 from .scores import Library
 from .sightread import SightReader
 from .store import Store
@@ -158,7 +158,9 @@ class App:
         # A stored name pins that one input; nothing stored means listen to everything,
         # which is the default and the reason a two-port controller now just works.
         saved_port = self.settings.get("midi_port")
-        if not self.midi.open_named(saved_port):
+        # No MIDI at all is not a fault: you can play on the screen and the computer's keys,
+        # and the MIDI light says "none". An input that is there and refuses is one.
+        if not self.midi.open_named(saved_port) and self.midi.list_ports():
             self._boot_errors.append(self.midi.last_error)
         # open_named discards a legacy INDEX. Persist that so it is a one-time migration
         # rather than a value that keeps being read and thrown away on every launch --
@@ -529,16 +531,41 @@ api.add_middleware(LocalOnlyGuard)
 async def websocket_endpoint(ws: WebSocket) -> None:
     await ws.accept()
     app_state.clients.add(ws)
+    down: set[int] = set()          # keys this window is holding
     try:
         await ws.send_text(json.dumps({"t": "hello", **app_state.status_frame()}, default=float))
         while True:
-            # The browser never needs to send anything -- control is REST. Reading
-            # keeps the socket alive and gives us a clean disconnect.
-            await ws.receive_text()
+            # Control is REST. The one thing that arrives here is a key played on the
+            # screen or the computer's keyboard, "k <note> <velocity>", because two
+            # requests can overtake each other and a release that lands before its press
+            # is a stuck note. Everything else is the heartbeat, and reading it gives us a
+            # clean disconnect.
+            _screen_key(await ws.receive_text(), down)
     except (WebSocketDisconnect, RuntimeError):
         pass
     finally:
         app_state.clients.discard(ws)
+        for note in down:           # the window went away with a key down
+            play_key(app_state.engine, app_state.hub, note, 0)
+
+
+def _screen_key(text: str, down: set[int]) -> None:
+    """Play one "k <note> <velocity>" and keep `down` true to what is held."""
+    try:
+        tag, note_s, vel_s = text.split()
+        note, vel = int(note_s), int(vel_s)
+    except ValueError:
+        return
+    if tag != "k" or not 0 <= note <= 127:
+        return
+    vel = max(0, min(127, vel))
+    if vel:
+        down.add(note)
+    elif note not in down:
+        return
+    else:
+        down.discard(note)
+    play_key(app_state.engine, app_state.hub, note, vel)
 
 
 # ---------------------------------------------------------------------- state
@@ -1124,6 +1151,21 @@ async def import_score(request: Request) -> dict[str, Any]:
     meta = await asyncio.to_thread(app_state.scores.add, name, raw)
     if meta is None:
         raise HTTPException(400, app_state.scores.last_error or "could not import that")
+    return {"ok": True, "score": meta, "scores": app_state.scores.all()}
+
+
+@api.get("/api/starters")
+def list_starters() -> dict[str, Any]:
+    """The songs that come with Keys, easiest first."""
+    return {"ok": True, "starters": starters.listing(app_state.scores)}
+
+
+@api.post("/api/starters/{starter_id}")
+def open_starter(starter_id: str) -> dict[str, Any]:
+    """Put a starter song in the library if it is not there yet, and say where it is."""
+    meta = starters.open_one(app_state.scores, starter_id)
+    if meta is None:
+        raise HTTPException(404, app_state.scores.last_error or "no such song")
     return {"ok": True, "score": meta, "scores": app_state.scores.all()}
 
 

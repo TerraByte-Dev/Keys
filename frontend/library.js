@@ -20,9 +20,11 @@
 import { $, api, fill, h, hms, info, mod, toast } from './ui.js';
 import { startGhost } from './app.js';
 import { failureNote, importScores } from './import-scores.js';
+import { listStarters, openStarter } from './starters.js';
 
 export function createLibrary() {
   let scores = [];
+  let starters = [];          // the songs Keys comes with, minus the ones already above
   let sig = null;
   let failed = [];
 
@@ -39,12 +41,13 @@ export function createLibrary() {
     info(
       h('strong', null, 'Play'), ' drops the piece onto the roll, full screen: it falls, ',
       'silently, and waits at each chord until you have played it. Once you are there, ',
-      h('strong', null, 'Sheet'), ' shows the same piece engraved. Nothing is shipped ',
-      'with Keys and nothing leaves your machine.'));
+      h('strong', null, 'Sheet'), ' shows the same piece engraved. Your files ',
+      'never leave your machine.'));
 
   async function load() {
     try {
-      scores = (await api.get('/api/scores')).scores || [];
+      [scores, starters] = await Promise.all([
+        api.get('/api/scores').then((r) => r.scores || []), listStarters().catch(() => [])]);
       // The reasons belong to the import run that produced them, not to whatever
       // reopened the panel an hour later. Dropping them has to move the signature too,
       // or paint() early-returns and the block they were drawn in stays on screen.
@@ -56,14 +59,36 @@ export function createLibrary() {
   function paint() {
     const host = $('#lib-list');
     if (!host) return;
-    const next = scores.map((s) => `${s.id}:${s.title}`).join('|');
+    const fresh = starters.filter((s) => !scores.some((m) => m.starter === s.id));
+    const next = scores.map((s) => `${s.id}:${s.title}`).concat(fresh.map((s) => s.id)).join('|');
     if (next === sig) return;
     sig = next;
     const count = $('#lib-count');
-    if (count) count.textContent = scores.length ? `${scores.length} imported` : '';
+    if (count) count.textContent = scores.length ? `${scores.length} in your library` : '';
     fill(host,
       failureNote(failed),
-      scores.length ? scores.map(row) : h('div.empty', null, 'nothing imported yet'));
+      scores.map(row), fresh.map(freshRow),
+      scores.length || fresh.length ? null : h('div.empty', null, 'nothing imported yet'));
+  }
+
+  /* A song that comes with Keys and isn't in the library yet. The same two doors. */
+  function freshRow(s) {
+    const go = (opts) => async () => {
+      try {
+        const { payload, meta, scores: all } = await openStarter(s.id);
+        scores = all;
+        sig = null;
+        paint();
+        startGhost(payload, meta, { play: true, ...opts });
+      } catch (err) { toast(err.message, 'bad', 9000); }
+    };
+    return h('div.list__row', { title: s.learn },
+      h('span', { style: { flex: '1', minWidth: 0, overflow: 'hidden',
+                           textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, s.title),
+      h('span.tag.tag--cyan', null, `${s.bars} bars`),
+      h('span.tag', null, 'included'),
+      h('button.btn', { title: 'Play along on the falling notes, full screen', onclick: go() }, 'Roll'),
+      h('button.btn', { title: 'Play along on the engraved page, full screen', onclick: go({ sheet: true }) }, 'Sheet'));
   }
 
   function row(s) {

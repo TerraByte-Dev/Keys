@@ -1,7 +1,7 @@
 /* Keys -- app shell.
  *
  * Owns three things and delegates everything else:
- *   1. the websocket (realtime frames in, nothing out -- control is REST),
+ *   1. the websocket (realtime frames in, keys played on screen out; control is REST),
  *   2. the keyboard in the dock and the readout strip above it, which are global and
  *      stay live no matter which view is showing,
  *   3. a hash router that mounts one view module at a time -- or, on a page you built
@@ -17,6 +17,8 @@ import { dockScale } from './dockscale.js';
 import { createRoll } from './roll.js';
 import { createGhost } from './ghost.js';
 import { createSongs } from './songs.js';
+import { createTyping } from './typing.js';
+import { listStarters, openStarter } from './starters.js';
 import { attachLayout, detachLayout, primeLayout } from './layout.js';
 import { MAX_PAGES, fullWidth, pageBuilder, pageShell, pickPanels, savePages,
   validPages } from './pages.js';
@@ -126,12 +128,40 @@ const els = {
 ctx.kb = createKeyboard(dock, {
   // Every key named: the dock is where you learn where the notes are.
   labels: 'all',
-  onKeyDown: (midi, velocity) => {
-    // Clicking a key auditions it through the real engine, so what you hear is the
-    // preset you actually have loaded, not a synthetic preview voice.
-    api.post('/api/preview', { notes: [midi], velocity, ms: 900 }).catch(() => {});
-  },
+  // A key on the screen is a key: it plays through the real engine for as long as you hold
+  // it, and a song that is waiting for you, the exercises and the recorder all hear it.
+  onKeyDown: (midi, velocity) => playKey(midi, velocity),
+  onKeyUp: (midi) => playKey(midi, 0),
 });
+
+/* A note from this window rather than from MIDI. Down the socket, not REST: requests can
+   overtake each other, and a release that lands before its press is a stuck note. The
+   server lets go of everything we hold if the socket drops. */
+const mine = new Set();       // notes we sent, so they don't count as your piano's touch
+function playKey(midi, velocity) {
+  if (ws?.readyState !== 1) return;
+  if (velocity) mine.add(midi);
+  ws.send(`k ${midi} ${velocity}`);
+}
+
+/* The computer's keys as a piano, on the roll. On by itself while no MIDI keyboard is
+   connected; the button on the bar settles it either way. */
+const typingOn = () => immersive && (ctx.state?.settings?.ui?.computer_keys
+  ?? ctx.status?.midi?.connected === false) && !tourOpen() && !settingsOpen() && !songs?.isOpen();
+const typing = createTyping({ kb: ctx.kb, play: playKey, active: () => typingOn() });
+let typingFit = '';           // the song, hands and octave the letters were last placed for
+
+function paintTyping() {
+  const g = ghostModel;
+  const key = g ? `${g.shift}|${g.hands}|${g.notes.length}|${g.title}` : '';
+  if (key !== typingFit) {
+    typingFit = key;
+    const one = g && g.hands !== 'both' ? (g.hands === 'L' ? 2 : 1) : 0;
+    typing.fit(g ? g.notes.filter((n) => !one || n.staff === one).map((n) => n.midi) : []);
+  } else typing.paint();
+  const b = $('#roll-typing');
+  if (b) { b.classList.toggle('is-on', typingOn()); b.setAttribute('aria-pressed', String(typingOn())); }
+}
 
 /* ── the instrument you actually own ──────────────────────────────────────── */
 /* One copy of "which keys exist and where they are sounding", kept here because the
@@ -284,7 +314,8 @@ function applyFrame(f) {
   }
   if (f.on && f.on.length) {
     const t = ctx.touch;
-    for (const [, v] of f.on) {
+    for (const [n, v] of f.on) {
+      if (mine.delete(n)) continue;      // the mouse and the computer's keys have no touch
       t.last = v;
       if (v < t.min) t.min = v;
       if (v > t.max) t.max = v;
@@ -292,7 +323,7 @@ function applyFrame(f) {
       t.hist[Math.min(15, (v - 1) >> 3)]++;
       t.count++;
     }
-    els.vel.textContent = t.count > 1 && t.max > t.min
+    if (t.count) els.vel.textContent = t.count > 1 && t.max > t.min
       ? `${t.last} (${t.min}-${t.max})`
       : String(t.last);
     els.vel.classList.toggle('is-fixed', t.count >= 8 && t.seen.size === 1);
@@ -338,6 +369,7 @@ function applyStatus(s) {
   // pushing held keys into the old drawing first would paint them and throw them away.
   applyRange(s.range);
   ctx.kb.setHeld(s.held || []);
+  paintTyping();               // a piano plugged in or pulled out settles who has the letters
   // The engine's own held set, once a second. In wait mode this is what un-sticks a
   // gate the frame path got wrong -- and a stuck gate looks exactly like a hang.
   if (ghostModel) {
@@ -994,6 +1026,8 @@ export function toggleImmersive(on) {
   // The grid tracks change, so the dock keyboard is a different size and every
   // column the roll aligns to has moved.
   requestAnimationFrame(() => roll?.remeasure());
+  paintTyping();
+  paintRollMore();
 
   if (immersive) {
     fullWindow(true);
@@ -1154,6 +1188,7 @@ export function setVolume(percent, { persist = true } = {}) {
    this is arithmetic and pixels. That is what lets a play-along keep working with no
    SoundFont and no audio device. */
 let ghostModel = null;
+let ghostStarter = '';        // which of the songs that come with Keys this is, if it is one
 let bestSaved = 0;            // the longest streak on this song that settings already has
 let loopDirty = false;        // the loop-bars fields hold something typed, not yet applied
 
@@ -1165,8 +1200,11 @@ export function ghostArmed() { return !!ghostModel; }
  * `sheet: true` opens on the engraved page instead of the falling notes. Same screen,
  * same clock, same silence -- the two are modes of one player, not two players, which
  * is why the Sheet button on a song row lands here rather than anywhere else.
+ *
+ * `play: true` sets it going at once, if it waits for you: the first note comes down and
+ * stops there. For the songs that come with Keys, where the click already said "play".
  */
-export function startGhost(payload, meta = {}, { sheet = false } = {}) {
+export function startGhost(payload, meta = {}, { sheet = false, play = false } = {}) {
   if (!payload || !(payload.notes || []).length) {
     toast('that piece has no notes to play along with', 'bad');
     return null;
@@ -1205,6 +1243,7 @@ export function startGhost(payload, meta = {}, { sheet = false } = {}) {
     $(id)?.removeAttribute('hidden');
   }
   songs?.setPlaying(meta.id || '');
+  ghostStarter = meta.starter || '';
   // Which piece the Sheet button would engrave. Set after stopGhost() above cleared
   // it, and only ever from the library metadata -- the timeline payload has no id.
   sheetScoreId = meta.id || '';
@@ -1231,6 +1270,14 @@ export function startGhost(payload, meta = {}, { sheet = false } = {}) {
   // Full screen, and not as a preference: see the comment in toggleImmersive.
   toggleImmersive(true);
   roll?.setGhost(ghostModel);
+  // With no piano the letters reach one hand's worth of keys, so start with the tune. Not
+  // saved: plug a piano in and both hands are back.
+  if (typingOn() && ctx.status?.midi?.connected === false) {
+    if (!solo && ghostModel.hands === 'both') ghostModel.setHands('R');
+    toast(solo ? 'No piano connected. The letters on the keys play it.'
+      : 'No piano connected. The letters on the keys play it, right hand first.', 'good', 7000);
+  }
+  if (play && ghostModel.wait) ghostModel.play();
   paintGhost();
   return ghostModel;
 }
@@ -1550,6 +1597,7 @@ export function stopGhost() {
   ctx.kb.setGhost([]);
   ctx.kb.setMarks('need', []);
   $('#ghost-missed')?.setAttribute('hidden', '');
+  $('#ghost-done')?.setAttribute('hidden', '');
   document.body.classList.remove('is-ghosting');
   for (const id of ['#ghost-song', '#ghost-close', '#ghost-scrub', '#ghost-goto']) {
     $(id)?.setAttribute('hidden', '');
@@ -1629,10 +1677,63 @@ function paintHud() {
   }
 }
 
+/* The end of a song, with the next thing to do one press away: the other hand, then both,
+   then the next song. Only after you played it; Listen ending is not you finishing. */
+function paintDone() {
+  const g = ghostModel;
+  const el = $('#ghost-done');
+  if (!el) return;
+  const over = !!g && g.finished && !g.looping && !listening && g.score.started;
+  if (over !== el.hidden) return;        // nothing changed
+  el.hidden = !over;
+  if (!over) return;
+  const s = g.score;
+  const all = s.hits + s.wrong + s.off + s.missed;
+  const with_ = (hands) => () => { g.setHands(hands); g.play(); };
+  const next = [];
+  if (g.staves.length > 1 && g.hands === 'R') next.push(['Now the left hand', with_('L')]);
+  if (g.staves.length > 1 && g.hands === 'L') next.push(['Both hands together', with_('both')]);
+  const go = h('div.done__go');
+  const paintButtons = () => go.replaceChildren(
+    ...[...next, ['Play it again', () => g.play()]].map(([label, run], i) => h('button.btn', {
+      type: 'button', class: i === 0 ? 'btn--primary' : '', onclick: run,
+    }, label)));
+  paintButtons();
+  el.replaceChildren(
+    h('h2.done__title', null, `You played ${g.title}`),
+    h('p.done__line', null, `${all ? Math.floor((s.hits / all) * 100) : 0}% right. Best run: ${s.best} in a row.`),
+    go);
+  if (!ghostStarter) return;
+  listStarters().then((list) => {
+    const after = list[list.findIndex((x) => x.id === ghostStarter) + 1];
+    if (!after || ghostModel !== g) return;
+    next.push([`Next: ${after.title}`, async () => {
+      try {
+        const { payload, meta } = await openStarter(after.id);
+        startGhost(payload, meta, { play: true });
+      } catch (err) { toast(err.message, 'bad'); }
+    }]);
+    paintButtons();
+  }).catch(() => {});
+}
+
+/* Which controls the bar shows. The ones a first song needs, or all of them. */
+function paintRollMore() {
+  const all = ctx.state?.settings?.ui?.roll_more ?? !isSimple();
+  document.body.classList.toggle('is-rollsimple', !all);
+  const b = $('#roll-more');
+  if (b) { b.textContent = all ? 'Fewer controls' : 'More controls'; b.setAttribute('aria-expanded', String(all)); }
+  const g = ghostModel;
+  $('#ghost-loop-clear')?.toggleAttribute('data-more', !g?.looping);
+  $('#ghost-shift')?.toggleAttribute('data-more', !g || (g.shift === 0 && !g.unreachable));
+}
+
 function paintGhost() {
   const g = ghostModel;
   if (!g || !$('#ghost-play')) return;
   paintHud();
+  paintDone();
+  paintRollMore();
   if (!g.playing) saveBest();
   const allow = $('#ghost-allow');
   if (allow && document.activeElement !== allow) allow.value = String(g.allow);
@@ -1757,12 +1858,13 @@ function paintGhost() {
      costs a Set walk and touches no DOM. */
   ctx.kb.setGhost(g.pending());
   ctx.kb.setMarks('need', g.review ? g.review.want : []);
+  paintTyping();
   paintSheet();
 }
 
 /* The songs drawer. Built once, and it owns the import path -- a file dropped on the
    roll goes straight to startGhost rather than to the engraver. */
-const songs = createSongs((payload, meta) => startGhost(payload, meta));
+const songs = createSongs((payload, meta, opts) => startGhost(payload, meta, opts));
 
 $('#gear')?.addEventListener('click', () => openSettings(ctx));
 // The rail doubles as the window's title bar in the app window; a no-op in a browser.
@@ -1986,6 +2088,20 @@ document.addEventListener('keyup', (e) => {
 // Closes the SONG, not the screen. You are usually done with a piece long before you
 // are done with the roll.
 $('#ghost-close')?.addEventListener('click', () => stopGhost());
+$('#roll-more')?.addEventListener('click', (e) => {
+  const on = document.body.classList.contains('is-rollsimple');
+  if (ctx.state?.settings?.ui) ctx.state.settings.ui.roll_more = on;
+  api.post('/api/settings', { ui: { roll_more: on } }).catch(() => {});
+  e.currentTarget.blur();
+  paintRollMore();
+});
+$('#roll-typing')?.addEventListener('click', (e) => {
+  const on = !typingOn();
+  if (ctx.state?.settings?.ui) ctx.state.settings.ui.computer_keys = on;
+  api.post('/api/settings', { ui: { computer_keys: on } }).catch(() => {});
+  e.currentTarget.blur();
+  paintTyping();
+});
 $('#ghost-listen')?.addEventListener('click', () => setListen(!listening));
 // A hidden window stops the frame loop, so the ghost clock stops -- the sound must too,
 // or it plays on alone and the two are out of step when you come back.

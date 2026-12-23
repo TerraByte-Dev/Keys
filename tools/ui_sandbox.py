@@ -41,7 +41,9 @@ SILENT_CONFIG = {
     "audio": {"gain": 0.0},
     # A tutorial nobody asked for, over the thing being measured.
     # The nav folded (what ui_check's nav section measures) and every panel shown.
-    "ui": {"tour_seen": True, "nav_pinned": False, "detail": "full"},
+    # The computer's keys stay shortcuts on the roll whether or not a piano is plugged into
+    # the machine running this; first_song_check.py is the one that plays on them.
+    "ui": {"tour_seen": True, "nav_pinned": False, "detail": "full", "computer_keys": False},
 }
 
 

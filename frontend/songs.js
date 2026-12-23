@@ -23,9 +23,11 @@
 
 import { $, api, fill, h, toast } from './ui.js';
 import { failureNote, importScores } from './import-scores.js';
+import { listStarters, openStarter } from './starters.js';
 
 export function createSongs(onPlay) {
   let scores = [];
+  let starters = [];          // the songs Keys comes with, minus the ones already above
   let open = false;
   let sig = null;
   let playingId = '';
@@ -37,7 +39,8 @@ export function createSongs(onPlay) {
 
   async function load() {
     try {
-      scores = (await api.get('/api/scores')).scores || [];
+      [scores, starters] = await Promise.all([
+        api.get('/api/scores').then((r) => r.scores || []), listStarters().catch(() => [])]);
       // The reasons belong to the import run that produced them. Left standing they are
       // redrawn by the next repaint that moves the signature -- clicking a song, removing
       // one -- and the drawer opens on the failures of an hour ago. Clearing them has to
@@ -49,7 +52,9 @@ export function createSongs(onPlay) {
 
   function paint() {
     if (!list) return;
-    const next = scores.map((s) => `${s.id}:${s.title}:${s.id === playingId}`).join('|');
+    const fresh = starters.filter((s) => !scores.some((m) => m.starter === s.id));
+    const next = scores.map((s) => `${s.id}:${s.title}:${s.id === playingId}`)
+      .concat(fresh.map((s) => s.id)).join('|');
     if (next === sig) return;
     sig = next;
     fill(list,
@@ -66,7 +71,25 @@ export function createSongs(onPlay) {
         h('button.song__x', {
           title: 'Remove from the library', onclick: (e) => { e.stopPropagation(); remove(s.id); },
         }, '×')))
-        : h('div.empty', null, 'nothing imported yet'));
+        : null,
+      fresh.length ? h('div.songs__sub', null, 'Included with Keys') : null,
+      fresh.map((s) => h('div.song', null,
+        h('button.song__go', { title: s.learn, onclick: () => playStarter(s.id) },
+          h('span.song__name', null, s.title),
+          h('span.song__meta', null, `${s.bars} bars · 2 hands`)))),
+      scores.length || fresh.length ? null : h('div.empty', null, 'nothing imported yet'));
+  }
+
+  async function playStarter(id) {
+    try {
+      const { payload, meta, scores: all } = await openStarter(id);
+      scores = all;
+      playingId = meta.id;
+      sig = null;
+      paint();
+      setOpen(false);          // first: the letters are notes again once it is shut
+      onPlay(payload, meta, { play: true });
+    } catch (err) { toast(err.message, 'bad', 9000); }
   }
 
   async function play(meta) {

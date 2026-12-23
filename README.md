@@ -5,14 +5,14 @@
 <h1 align="center">Keys</h1>
 
 <p align="center">
-  <strong>A MIDI piano that answers in three milliseconds — without taking your speakers hostage.</strong><br/>
-  A local-first workspace for the instrument you already own — plug in, run one command, play.
+  <strong>Plug in a MIDI keyboard and play: hundreds of sounds, songs that wait for you, a band to solo over.</strong><br/>
+  Free, on your own computer, no account. No keyboard yet? The first song plays on your computer keys.
 </p>
 
 <p align="center">
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-FFA62B.svg"></a>
   <a href="https://github.com/TerraByte-Dev/Keys/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/TerraByte-Dev/Keys?color=FFA62B&label=release"></a>
-  <img alt="3.00 ms latency, measured" src="https://img.shields.io/badge/latency-3.00%20ms%20measured-FFA62B">
+  <img alt="3.00 ms audio buffer" src="https://img.shields.io/badge/audio%20buffer-3.00%20ms-FFA62B">
   <img alt="No account, no telemetry" src="https://img.shields.io/badge/no%20account-no%20telemetry-FFA62B">
   <img alt="Python 3.11 · FluidSynth · zero-build frontend" src="https://img.shields.io/badge/Python%203.11-FluidSynth%20%C2%B7%20zero--build%20frontend-FFA62B">
 </p>
@@ -35,8 +35,8 @@
 ---
 
 Keys is a **workspace** for a USB piano — a room you open and play in, at your own pace, with nothing to enrol
-in and nobody grading you. MIDI comes in, **FluidSynth** renders it through WASAPI in exclusive mode at a
-measured **3.00 ms**, and a browser UI hangs off the side showing what you played — never in the path of what
+in and nobody grading you. MIDI comes in, **FluidSynth** renders it through WASAPI with an audio buffer as short
+as **3 ms**, and a browser UI hangs off the side showing what you played — never in the path of what
 you hear. It's **local-first**: no account, no telemetry, fonts already on your machine, and a practice history
 that lives in a SQLite file you own. Nothing leaves the machine and nothing is fetched — with exactly one
 exception, opened only when you ask for it: a backing track loads YouTube's player. The frontend has **no build
@@ -46,6 +46,13 @@ It isn't a tutor and it isn't Synthesia. There's no curriculum, no unlock sequen
 there is: hundreds of instruments a click away, splits and layers you can build in seconds, a metronome that
 can't drift, sight-reading when you want it — and, underneath all of it, an **analytics layer that quietly
 records everything** so you can look back and see which keys, chords and scales you actually reach for.
+
+<p align="center">
+  <img src="docs/assets/screenshots/first-song.png" alt="Ode to Joy waiting at an E, with the computer keys that play it drawn on the piano" width="100%" />
+</p>
+<p align="center">
+  <sub><b>Your first song.</b> It waits at every note until you play it, on a piano or on the computer keys drawn on the keys.</sub>
+</p>
 
 ## Get started
 
@@ -106,7 +113,8 @@ the metronome, `Esc` is panic.
 
 ## Features
 
-- **Three milliseconds, measured — and off by default** — WASAPI exclusive mode at a 144-sample buffer, verified on real hardware rather than estimated. But exclusive mode takes the output device from *every other application* while Keys runs, so it is one click in Settings rather than the default. Out of the box Keys shares your speakers (~10 ms, inside the range a piano action already spans between a soft and a hard keystroke) and coexists with Spotify, Discord and a browser. Either way, audio is rendered in FluidSynth's own C thread and **never passes through Python**; the MIDI callback does one thing and stops, and everything else runs off a bounded queue that drops frames instead of blocking a note.
+- **A song in the first minute** — Home offers four songs that come with Keys, easiest first: Ode to Joy, Twinkle Twinkle, When the Saints and a jazz-waltz O Christmas Tree. One click and the first note comes down and waits for you. With no piano plugged in, the letters on your computer keyboard are drawn on the piano and play it, the right hand first; clicking the keys works too. At the end it tells you how it went and offers the other hand or the next song.
+- **A 3 ms audio buffer, off by default** — WASAPI exclusive mode at 144 samples, opened and checked on real hardware. That is the buffer, not key to ear: USB, the driver and your speakers add their own time and nothing in software can measure it. And exclusive mode takes the output device from *every other application* while Keys runs, so it is one click in Settings rather than the default. Out of the box Keys shares your speakers (~10 ms, inside the range a piano action already spans between a soft and a hard keystroke) and coexists with Spotify, Discord and a browser. Either way, audio is rendered in FluidSynth's own C thread and **never passes through Python**; the MIDI callback does one thing and stops, and everything else runs off a bounded queue that drops frames instead of blocking a note.
 - **The note roll, and a full-screen mode to leave it in** — the falling-notes videos, upside down: notes rise out of the keys as you play. A bar's *length* is how long you held the note and the gap above it is how long you waited, so legato, staccato and a chord you rolled by accident become things you can see. Press **F** and everything but the notes and the keyboard goes away — vignette, a wash of light at the keybed that swells under a run, drifting motes. In a split each zone gets its own colour, which is the thing a general-purpose piano visualiser cannot do.
 - **Chords & scales that teach the gaps** — pick any root and any of 13 modes or 24 chord qualities, and the biggest numbers on screen are the **distances between the notes**, because that is the part you can carry to a key you have not memorised. A major scale is W W H W W W H anywhere; a major chord is four keys then three, minor is three then four. Every key of it lights on the docked keyboard, in every octave, so the shape is under your hands wherever they are. Standard fingering sits on the notes with thumb crossings marked, and the seven chords that fit the key are underneath. Spelling is by letter, not lookup, so A harmonic minor comes back with a G♯ and not an A♭.
 - **Sheet music you already own** — import **MusicXML** (`.musicxml` or `.mxl`) and Keys engraves it with Verovio. Every notation program exports it, and a `.mid` works too, converted on the way in — so **every** piece in your library has both readings. The printed page is a *mode of the full-screen roll* rather than a separate screen: each song has a **Roll** button and a **Sheet** button, and once you are in there one control swaps between the notes falling and the engraved page. The page follows the music a measure at a time: the bar you are in is tinted, a loop's bars are banded, clicking a measure goes there, and the page turns itself while the piece plays — the pages ahead are engraved while it is stopped, so a turn mid-song costs it nothing. Both are play-*along* — the app makes no sound of its own on that screen, on purpose, which is why it still works with the audio engine off.

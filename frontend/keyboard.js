@@ -172,6 +172,9 @@ const CSS = `
 .keys-kb.kb--flow .key.is-quiet.is-sustained:not(.is-held){fill:var(--key-sustain,#6f5bd6)}
 .keys-kb .key-label{pointer-events:none;font-family:var(--key-font,ui-sans-serif,system-ui,sans-serif);font-size:9px;text-anchor:middle;fill:var(--key-label,#7a8290)}
 .keys-kb .key-label--black{fill:var(--key-label-black,#8d94a1)}
+.keys-kb .key-cap{pointer-events:none}
+.keys-kb .key-cap rect{fill:var(--keycap,#2b2d33);stroke:var(--keycap-edge,#ffffff40);stroke-width:.8}
+.keys-kb .key-cap text{font-family:var(--key-font,ui-sans-serif,system-ui,sans-serif);font-size:11px;font-weight:700;text-anchor:middle;fill:var(--keycap-ink,#fff)}
 .keys-kb.kb--labels-none .key-label{display:none}
 .keys-kb.kb--labels-c-only .key-label{display:none}
 .keys-kb.kb--labels-c-only .key-label--c{display:inline}
@@ -219,6 +222,7 @@ class Keyboard {
     this._modes = new Set();           // board-wide kb--<name> classes, see setMode()
     this._sustained = new Set();
     this._forced = new Map();          // midi -> Map(owner -> text), see setKeyLabel()
+    this._keycaps = [];                // [[midi, letter]], see setKeycaps()
     this._pointers = new Map();        // pointerId -> midi currently sounding
 
     this._sustain = false;
@@ -559,6 +563,38 @@ class Keyboard {
     }
   }
 
+  /* The computer key that plays each note, drawn as a little key above its name. A layer
+     of its own rather than a label: C is a letter on the keyboard and a note on the piano,
+     and one in place of the other would teach the wrong one. */
+  setKeycaps(pairs) {
+    if (this._destroyed) return;
+    this._keycaps = pairs || [];
+    this._caps?.remove();
+    this._caps = null;
+    if (!this._keycaps.length) return;
+    const doc = this.container.ownerDocument || document;
+    const g = this._caps = doc.createElementNS(SVG_NS, 'g');
+    for (const [midi, letter] of this._keycaps) {
+      const label = this._label[midi];
+      if (!label) continue;
+      const white = WHITE_INDEX[midi % 12] >= 0;
+      const x = +label.getAttribute('x');
+      const y = white ? WHITE_H - 32 : BLACK_H - 26;       // the letter's middle
+      const s = white ? 16 : 13;
+      const cap = doc.createElementNS(SVG_NS, 'g');
+      cap.setAttribute('class', 'key-cap');
+      const box = doc.createElementNS(SVG_NS, 'rect');
+      for (const [k, v] of Object.entries({ x: x - s / 2, y: y - s / 2, width: s, height: s, rx: 3 })) box.setAttribute(k, v);
+      const text = doc.createElementNS(SVG_NS, 'text');
+      text.setAttribute('x', x);
+      text.setAttribute('y', y + 4);
+      text.textContent = letter;
+      cap.append(box, text);
+      g.appendChild(cap);
+    }
+    this._svg.appendChild(g);
+  }
+
   clearAllLabels() {
     if (this._destroyed) return;
     const keys = [...this._forced.keys()];
@@ -614,6 +650,7 @@ class Keyboard {
     this.high = hi;
     this._build();
     this.setLabels(this._labels);
+    this.setKeycaps(this._keycaps);
     // Pitch-class highlights are a state of the music, not of the drawing: re-derive them.
     for (const [owner, set] of this._pcOwners) this._fillOwner(owner, this._keysOf(set));
     if (this._pcOwners.size) this._paintHighlight();
