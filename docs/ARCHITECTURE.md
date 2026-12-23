@@ -452,6 +452,26 @@ Ghost mode makes **no backend call and no sound**. The timeline is fetched once 
 play-along still works with no SoundFont, no audio device and the headphones unplugged — unlike the score
 transport, which 503s when the engine is down.
 
+### Notes from the screen and the computer's keys
+
+A key clicked on the dock, or a letter pressed on the roll (`typing.js`), goes down the websocket as
+`k <note> <velocity>` and through `midi_in.play_key`, which makes the same two calls the MIDI callback does.
+So everything that listens to a piano hears it: a song waiting at a gate, the exercises, the recorder. It is the
+one thing the browser sends on that socket. Two REST calls can overtake each other, and a release that lands
+before its press is a stuck note; the socket keeps them in order, and the server releases whatever a window was
+holding when it goes away.
+
+The letters are notes only on the roll, and by default only while no MIDI input is connected
+(`ui.computer_keys`: unset follows the piano, true or false once you press the button). Everywhere else they stay
+shortcuts. They leave your touch readout alone, since a computer key has no velocity to learn from.
+
+### The songs Keys comes with
+
+`songs/*.mid`, listed in `backend/starters.py`, written by `tools/arranger/starters.py` and `tree.py`: tunes nobody
+owns in arrangements made for this repository. Opening one imports it like any file, marked `starter`, so opening
+it twice finds the same entry and removing it only takes it out of your library. Add one by adding the file and its
+line; `first_song_check.py` holds that the tune stays within reach of the computer's keys.
+
 ## Two different things are called reverb, and only one of them is a knob
 
 A zone's `reverb` is a **send** — CC 91, how much of that channel goes to the room. The room

@@ -95,6 +95,21 @@ def _make_callback(engine: Engine, hub: Hub, seen: dict, counts: dict, name: str
     return on_midi
 
 
+def play_key(engine: Engine, hub: Hub, note: int, velocity: int) -> None:
+    """A note from the screen or the computer's keys, played as if a MIDI key had sent it.
+
+    Same two calls as the callback above, so it sounds through the same zones and reaches
+    everything that listens: a song that is waiting for you, the exercises, the recorder.
+    Velocity 0 is a release."""
+    t0 = time.perf_counter()
+    if velocity:
+        engine.note_on(note, velocity)
+        hub.push(t0, hub_mod.NOTE_ON, note, velocity, time.perf_counter() - t0)
+    else:
+        engine.note_off(note)
+        hub.push(t0, hub_mod.NOTE_OFF, note, 0, time.perf_counter() - t0)
+
+
 class MidiInput:
     """Owns the rtmidi ports, and reopens them when the piano is unplugged and back.
 

@@ -18,7 +18,7 @@ more to do at their own pace, or does it try to teach them? The first kind gets 
 | **M5a** | Practice timer | ✅ idle-gapped clock, streaks, heatmaps |
 | **M5b** | Metronome + tempo ramp | ✅ audio-clock driven, ramp, drift measured |
 | **M6** | Sight reading trainer | ✅ SVG grand staff, adaptive weighting |
-| **M7** | Play-along / falling notes | ✅ ghost mode — silent falling roll, wait-for-me, hands separate, songs drawer |
+| **M7** | Play-along / falling notes | ✅ ghost mode — silent falling roll, wait-for-me, hands separate, songs drawer; four songs included, playable on the computer's keys |
 | **M8** | Recording | 🟡 the loop station records and overdubs; no `.mid` / `.wav` export |
 | **M9** | Deeper stats | 🟡 timing histogram, activity calendar and key/chord heatmaps done; miss heatmap not started |
 | **M10** | Packaging | 🟡 `dist/Keys` builds, zips with a checksum, and updates itself in place; no installer, unsigned |

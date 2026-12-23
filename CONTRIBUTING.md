@@ -55,6 +55,7 @@ the audio device:
 .venv\Scripts\python tools\titlebar_check.py    # the desktop window's title bar and its js_api surface
 .venv\Scripts\python tools\arranger_check.py    # the 49-key arranger, on an original four-bar example
 .venv\Scripts\python tools\ui_check.py          # every tab, Jam, the transport and pages, in a real browser
+.venv\Scripts\python tools\first_song_check.py  # no piano, no files: Home to the end of Ode to Joy, in a real browser
 .venv\Scripts\python tools\audio_check.py       # the device, the buffer, and the port FluidSynth must not steal
 .venv\Scripts\python tools\engine_check.py      # zones, presets, drum banks, metronome timing
 .venv\Scripts\python tools\pipeline_check.py    # end-to-end above the MIDI port

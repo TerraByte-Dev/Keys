@@ -25,6 +25,7 @@ binaries = [(str(p), ".") for p in FLUIDSYNTH_BIN.glob("*.dll")]
 datas = [
     (str(ROOT / "frontend"), "frontend"),
     (str(ROOT / "presets"), "presets"),
+    (str(ROOT / "songs"), "songs"),
     (str(ROOT / "soundfonts" / "GeneralUser-GS.sf2"), "soundfonts"),
     (str(ROOT / "soundfonts" / "README.md"), "soundfonts"),
     (str(ROOT / "LICENSE"), "."),

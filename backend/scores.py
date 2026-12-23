@@ -17,9 +17,10 @@ Alongside each file is a small JSON sidecar with what backend/score.py read out 
 -- title, composer, bar count, note count. That is what a library list needs, and
 re-parsing every score to draw a list of five would be absurd.
 
-Nothing here is shipped with Keys. Every score in this directory is one you put there,
-which is also the whole legal argument: an app with a File-Open dialog is a PDF viewer,
-and a repository with someone's sheet music in it is something else entirely.
+Every score in this directory is one you put there, which is also the whole legal argument:
+an app with a File-Open dialog is a PDF viewer, and a repository with someone's sheet music
+in it is something else entirely. The few songs Keys comes with (starters.py) are old tunes
+nobody owns in arrangements written for it, and they arrive here only when you open one.
 """
 
 from __future__ import annotations
@@ -100,8 +101,10 @@ class Library:
             return None
 
     # ----------------------------------------------------------------- write
-    def add(self, filename: str, raw: bytes) -> dict[str, Any] | None:
-        """Import a file. Returns its metadata, or None with last_error set."""
+    def add(self, filename: str, raw: bytes, starter: str = "") -> dict[str, Any] | None:
+        """Import a file. Returns its metadata, or None with last_error set.
+
+        `starter` marks a song that came with Keys, so opening it again finds this one."""
         self.last_error = ""
         name = Path(filename or "score").name
         lower = name.lower()
@@ -185,6 +188,8 @@ class Library:
             "imported_at": time.time(),
             **summarise(score),
         }
+        if starter:
+            meta["starter"] = starter
         if converted is not None:
             meta["from_midi"] = True
             meta["snapped"] = converted["snapped"]

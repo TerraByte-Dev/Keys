@@ -139,8 +139,8 @@
     <input type="file" id="songs-file" accept=".mid,.midi,.musicxml,.mxl,.xml" multiple hidden>
     <div class="songs__list" id="songs-list"></div>
     <p class="songs__note">
-      A <strong>.mid</strong> lands straight on the roll — silent, no engraving.
-      Drop one anywhere on this screen.
+      A <strong>.mid</strong> of your own lands straight on the roll. Drop one
+      anywhere on this screen.
     </p>
   </aside>
 
@@ -166,32 +166,32 @@
       <button class="btn" id="ghost-play" title="Play or pause (Space).">Play</button>
       <button class="btn" id="ghost-restart"
               title="Play it again from the top, or from A when a section is set (Home).">Restart</button>
-      <button class="btn" id="ghost-bar-back"
+      <button data-more class="btn" id="ghost-bar-back"
               title="Back to the top of this bar, or to the bar before if you are already there (&larr;).">&laquo; Bar</button>
-      <button class="btn" id="ghost-bar-fwd"
+      <button data-more class="btn" id="ghost-bar-fwd"
               title="On to the next bar (&rarr;, which skips the chord instead while Wait is holding).">Bar &raquo;</button>
       <button class="btn" id="ghost-wait" aria-pressed="true"
               title="Freeze at each chord until you have played it. It waits as long as you need.">Wait</button>
       <button class="btn" id="ghost-listen" aria-pressed="false"
               title="Hear the song play itself while the notes fall. Turns Wait off while it is on.">Listen</button>
-      <button class="btn" id="ghost-skip"
+      <button data-more class="btn" id="ghost-skip"
               title="Move past this chord (&rarr; while it is waiting). Nothing skips on its own.">Skip</button>
-      <button class="btn" id="ghost-loop-a"
+      <button data-more class="btn" id="ghost-loop-a"
               title="Start the section at the top of the bar you are in. Nothing loops until you Set B.">Set A</button>
-      <button class="btn" id="ghost-loop-b"
+      <button data-more class="btn" id="ghost-loop-b"
               title="End the section at the end of the bar you are in. From then on it wraps back to A.">Set B</button>
-      <button class="btn" id="ghost-loop-clear" title="Back to the whole piece">Clear loop</button>
+      <button data-more class="btn" id="ghost-loop-clear" title="Back to the whole piece">Clear loop</button>
       <!-- The same section by number, for when you know the bars from the page. Shift-drag
            on the line along the top does it by eye. -->
-      <span class="rollbar__loopbars" id="ghost-loopbars" role="group" aria-label="Loop a range of bars">
+      <span data-more class="rollbar__loopbars" id="ghost-loopbars" role="group" aria-label="Loop a range of bars">
         <span>Loop bars</span>
         <input type="number" class="rollbar__num" id="ghost-loop-from" min="0" step="1" aria-label="First bar">
         <span>to</span>
         <input type="number" class="rollbar__num" id="ghost-loop-to" min="0" step="1" aria-label="Last bar">
         <button class="btn" id="ghost-loop-apply" title="Loop from the top of the first bar to the end of the last (Enter).">Apply</button>
       </span>
-      <button class="btn" id="ghost-loop-bar" title="Loop the bar you are in.">Loop this bar</button>
-      <span class="rollbar__loopbars" id="ghost-strict" role="group" aria-label="What restarts the loop">
+      <button data-more class="btn" id="ghost-loop-bar" title="Loop the bar you are in.">Loop this bar</button>
+      <span data-more class="rollbar__loopbars" id="ghost-strict" role="group" aria-label="What restarts the loop">
         <span>Restart loop on</span>
         <button class="btn" data-strict="note" aria-pressed="false"
                 title="A key the song does not ask for starts the loop again.">Wrong note</button>
@@ -210,7 +210,7 @@
            that does not fit your keyboard into reach on its own; this is how you argue
            with the register it picked. Distinct from the OCT control above the keys:
            that one moves you, this one moves the music. -->
-      <span class="rollbar__shift" id="ghost-shift" role="group" aria-label="Move the piece by octaves"
+      <span data-more class="rollbar__shift" id="ghost-shift" role="group" aria-label="Move the piece by octaves"
             title="Move the whole piece by octaves so it fits your keyboard. Every interval stays as written; only the register changes.">
         <button class="btn" id="ghost-shift-down" title="A octave lower">&minus;</button>
         <span class="rollbar__shiftv" id="ghost-shift-v">as written</span>
@@ -220,21 +220,25 @@
         <span class="field__label"><span>Tempo</span><span class="field__value" id="ghost-bpm-v">100</span></span>
         <input type="range" id="ghost-bpm" min="20" max="240" step="1" value="100">
       </label>
-      <button class="btn" id="ghost-expression" aria-pressed="true" hidden
+      <button data-more class="btn" id="ghost-expression" aria-pressed="true" hidden
               title="This song speeds up or slows down in places. On: follow it, at whatever Tempo you set. Off: one steady tempo, for learning the notes.">Tempo changes</button>
-      <button class="btn" id="ghost-score" aria-pressed="true"
+      <button data-more class="btn" id="ghost-score" aria-pressed="true"
               title="Show how many notes in a row you have played right, beside the roll.">Streak</button>
     </span>
-    <label class="field rollbar__knob" title="How far ahead you can see. Nothing to do with the music.">
+    <label data-more class="field rollbar__knob" title="How far ahead you can see. Nothing to do with the music.">
       <span class="field__label"><span>Speed</span><span class="field__value" id="roll-speed-live">100</span></span>
       <input type="range" id="roll-speed" min="40" max="240" step="5" value="100">
     </label>
+    <button class="btn" id="roll-typing" aria-pressed="false"
+            title="Play with the computer's keys: Z to M and Q to P are the white keys, the letters are drawn on the piano. On by itself while no MIDI keyboard is connected.">Computer keys</button>
     <!-- "bar N / M" is a button: click it, type a bar, Enter. Esc puts it back. -->
     <span class="rollbar__goto" id="ghost-goto" hidden>
       <button class="rollbar__bar" id="ghost-bar" title="Go to a bar: click, type its number, Enter."></button>
       <input type="number" class="rollbar__num" id="ghost-bar-in" min="0" step="1" aria-label="Go to bar" hidden>
     </span>
-    <span class="rollbar__read" id="ghost-read"></span>
+    <span data-more class="rollbar__read" id="ghost-read"></span>
+    <button class="btn" id="roll-more" aria-expanded="false"
+            title="Loops, skipping, mistakes, octaves and roll speed">More controls</button>
     <button class="btn" id="ghost-close" hidden>Close song</button>
     <div class="transport__scrub rollbar__scrub" id="ghost-scrub" hidden
          aria-label="Position in the piece. Drag to move; Shift-drag to loop the bars you sweep.">
@@ -261,6 +265,9 @@
 
   <!-- What a mistake should have been, for the moment before a loop restarts. -->
   <div class="missed" id="ghost-missed" role="status" hidden></div>
+
+  <!-- The end of a song: how it went and what to play next. -->
+  <div class="done" id="ghost-done" role="status" hidden></div>
 
   <!-- The printed page, over the roll rather than instead of it. The ghost clock keeps
        running underneath: wait mode still waits for you, the bar count still counts,

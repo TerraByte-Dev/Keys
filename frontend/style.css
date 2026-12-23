@@ -2705,6 +2705,9 @@ body.is-drawer .rollbar { padding-left: calc(min(300px, 34vw) + 16px); }
 }
 .rollbar__title:empty { display: none; }
 .rollbar__title.is-warn { color: var(--amber); cursor: help; }
+/* Simple shows what a first song needs. The rest is behind More controls, and a loop or
+   an octave shift that is in force keeps its own control on the bar (paintRollMore). */
+body.is-rollsimple .rollbar [data-more] { display: none; }
 .rollbar__hands { display: flex; gap: 2px; }
 .rollbar__hands.is-off { opacity: .4; }
 .rollbar__knob { width: 132px; margin: 0; }
@@ -2773,6 +2776,9 @@ body.is-drawer .rollbar { padding-left: calc(min(300px, 34vw) + 16px); }
 /* Ghost mode draws its own now-line on the canvas, HIT_PAD above the keys. The
    keybed rule would be a second, wrong one. */
 body.is-ghosting .roll::after { display: none; }
+/* The key a song is waiting for is the one thing on the piano you are looking for, so there
+   it is the brightest. Elsewhere this layer is a hint and stays as quiet as the theme has it. */
+body.is-ghosting .dock { --key-ghost: color-mix(in oklab, var(--amber) 78%, var(--key-white, #f2f2ef)); }
 
 /* Keep the edge vignette, drop the top-down wash.
    That wash was written for free play, where the top of the panel is where notes
@@ -2811,6 +2817,16 @@ body.is-sheeting .hud__bar .hud__label, body.is-sheeting .hud__loop, body.is-she
 body.is-sheeting .hud__now { font-size: 26px; min-width: 0; }
 body.is-sheeting .hud__score { margin-top: 2px; padding-top: 0; border-top: 0; }
 body.is-sheeting .hud__streak { margin-left: 5px; font-size: 15px; }
+
+.done {
+  position: absolute; left: 50%; top: 38%; transform: translate(-50%, -50%); z-index: 4;
+  padding: 22px 26px; border-radius: 12px; text-align: center;
+  background: var(--panel-1); border: 1px solid var(--hairline-hi); font-family: var(--font-panel);
+}
+.done[hidden] { display: none; }
+.done__title { margin: 0; font-size: 21px; font-weight: 700; color: var(--ink); }
+.done__line { margin: 6px 0 16px; font-size: 14px; color: var(--ink-dim); font-variant-numeric: tabular-nums; }
+.done__go { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 
 /* The mistake, spelled out while the clock stands still. Central, and clear of the
    now-line, where the note it names is filled in to match the key. */
@@ -2853,6 +2869,8 @@ body.is-sheeting .rollbar {
   border-bottom: 1px solid var(--hairline);
 }
 .rollbar__mode, .rollbar__pages { display: flex; align-items: center; gap: 2px; }
+.rollbar__pages[hidden] { display: none; }        /* the line above outranks [hidden] */
+.rollbar > .btn[hidden] { display: none; }        /* and so does .btn: Close song with no song */
 .rollbar__page {
   font-family: var(--font-mono); font-size: 10.5px; color: var(--ink-dim);
   min-width: 5ch; text-align: center; font-variant-numeric: tabular-nums;
@@ -2906,6 +2924,8 @@ body.is-drawer .songs__tab { opacity: 1; }
 .songs__x:hover { color: var(--amber); border-color: var(--amber-deep); }
 .songs__list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
 .songs__note { font-size: 10.5px; line-height: 1.5; color: var(--ink-faint); margin: 0; }
+
+.songs__sub { margin: 8px 0 2px; font-size: 11px; color: var(--ink-faint); }
 
 .song { display: flex; align-items: stretch; gap: 4px; }
 .song__go {
@@ -4076,6 +4096,21 @@ html.is-titlebar .detailseg .seg__btn { height: 22px; min-height: 22px; }
 .home__dtitle { font-size: 19px; font-weight: 700; }
 .home__line { font-size: 13px; line-height: 1.5; color: var(--ink-dim); flex: 1; }
 .home__goto { font-size: 12.5px; font-weight: 600; color: var(--amber); }
+.home__play[hidden] { display: none; }
+.home__h2 { margin: 0; font-size: 17px; font-weight: 700; color: var(--ink); }
+.home__play .home__sub { margin-top: 3px; }
+.home__songs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+@media (max-width: 1000px) { .home__songs { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.home__song {
+  display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; text-align: left; cursor: pointer;
+  font-family: var(--font-panel); color: var(--ink); background: var(--panel-1);
+  border: 1px solid var(--hairline); border-radius: var(--radius);
+  transition: border-color .15s var(--ease), background .15s var(--ease);
+}
+.home__song:hover, .home__song:focus-visible { border-color: var(--amber); background: var(--panel-2); }
+.home__song:disabled { opacity: .6; }
+.home__stitle { font-size: 14px; font-weight: 700; }
+.home__sline { font-size: 12px; line-height: 1.45; color: var(--ink-dim); }
 .home__more { display: flex; flex-wrap: wrap; gap: 8px; }
 .home__start { font-size: 12.5px; color: var(--ink-dim); }
 /* The rail holds two more controls since 0.17: a lamp's value never wraps onto two lines,
