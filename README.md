@@ -24,7 +24,8 @@
   <a href="#architecture">Architecture</a> ·
   <a href="#troubleshooting">Troubleshooting</a> ·
   <a href="CONTRIBUTING.md">Contributing</a> ·
-  <a href="LICENSE">License</a>
+  <a href="LICENSE">License</a> ·
+  <a href="https://discord.gg/MXBYHMpWk8">Discord</a>
 </p>
 
 <p align="center">
@@ -225,6 +226,8 @@ the white key immediately left of middle C.
 
 `engine_check` and `pipeline_check` open the audio device and make noise on purpose, so they refuse to run while
 Keys is up — close it first, or pass `--force` if you know what you're doing.
+
+Still stuck? [Ask in the Discord](https://discord.gg/MXBYHMpWk8) and say which piano it is and which check failed.
 
 ## Development
 
