@@ -22,7 +22,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-SANDBOX = Path(tempfile.mkdtemp(prefix="keys-userdata-check-"))
+SANDBOX = Path(tempfile.mkdtemp(prefix="keys-userdata-check-")).resolve()   # config resolves it too; a Windows temp path can be 8.3 (RUNNER~1)
 os.environ["KEYS_DATA_DIR"] = str(SANDBOX)
 
 from backend import config, store, userdata   # noqa: E402

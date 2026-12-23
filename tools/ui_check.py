@@ -3325,11 +3325,30 @@ def folding_checks(browser, port: int, errs: list[str]) -> list[str]:
     return fails
 
 
+PARTS = {
+    "tabs": tabs_checks,
+    "jam": jam_checks,
+    "jam_fit": jam_fit_checks,
+    "transport": transport_checks,
+    "pages": pages_checks,
+    "pages_fix": pages_fix_checks,
+    "nav": nav_checks,
+    "resize": resize_checks,
+    "folding": folding_checks,
+}
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=0,
                     help="an app already running; omit to start a silent one")
+    ap.add_argument("--only", default="", metavar="A,B",
+                    help=f"just these parts: audits,{','.join(PARTS)} (nav needs the page that pages builds)")
     args = ap.parse_args()
+    only = [x for x in args.only.split(",") if x]
+    unknown = set(only) - {"audits", *PARTS}
+    if unknown:
+        ap.error(f"no part called {', '.join(sorted(unknown))}")
 
     try:
         from playwright.sync_api import sync_playwright
@@ -3367,7 +3386,7 @@ def main() -> int:
     try:
         with sync_playwright() as p:
             browser = p.chromium.launch(headless=True)
-            for width, height in WIDTHS:
+            for width, height in WIDTHS if not only or "audits" in only else ():
                 page = browser.new_page(viewport={"width": width, "height": height})
                 page.on("pageerror", lambda e: errs.append(str(e)))
                 page.goto(f"http://127.0.0.1:{port}/", wait_until="networkidle")
@@ -3394,15 +3413,9 @@ def main() -> int:
                         print(f"  [PASS] {view:<9} {a['n']:>2} panels, no overlap, "
                               f"no gaps, nothing stringified")
                 page.close()
-            fails.extend(tabs_checks(browser, port, errs))
-            fails.extend(jam_checks(browser, port, errs))
-            fails.extend(jam_fit_checks(browser, port, errs))
-            fails.extend(transport_checks(browser, port, errs))
-            fails.extend(pages_checks(browser, port, errs))
-            fails.extend(pages_fix_checks(browser, port, errs))
-            fails.extend(nav_checks(browser, port, errs))
-            fails.extend(resize_checks(browser, port, errs))
-            fails.extend(folding_checks(browser, port, errs))
+            for name, part in PARTS.items():
+                if not only or name in only:
+                    fails.extend(part(browser, port, errs))
             browser.close()
     finally:
         if proc is not None:
@@ -3427,7 +3440,7 @@ def main() -> int:
         for f in fails:
             print(f"    - {f}")
         return 1
-    print(f"  {count} renders across {len(WIDTHS)} widths")
+    print(f"  {count} renders across {len(WIDTHS)} widths" if count else f"  {', '.join(only)}")
     print("ALL CHECKS PASSED")
     return 0
 

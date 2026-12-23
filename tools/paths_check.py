@@ -72,8 +72,9 @@ step("one asset dir, not two", len(src["sf_dirs"]) == 1,
      "bundle == data, so the search path does not double up")
 
 print("2. frozen: writable state leaves the application directory")
-appdir = Path(tempfile.mkdtemp(prefix="keys-app-"))
-local = Path(tempfile.mkdtemp(prefix="keys-local-"))
+# resolve(): Windows can hand out an 8.3 temp path (C:\Users\RUNNER~1\...), and the app compares full ones.
+appdir = Path(tempfile.mkdtemp(prefix="keys-app-")).resolve()
+local = Path(tempfile.mkdtemp(prefix="keys-local-")).resolve()
 (appdir / "soundfonts").mkdir()
 (appdir / "presets").mkdir()
 (appdir / "frontend").mkdir()
@@ -108,7 +109,7 @@ step("the bundle's is searched second",
      frozen["sf_dirs"][1] == str(appdir / "soundfonts"))
 
 print("4. KEYS_DATA_DIR overrides everything")
-elsewhere = Path(tempfile.mkdtemp(prefix="keys-elsewhere-"))
+elsewhere = Path(tempfile.mkdtemp(prefix="keys-elsewhere-")).resolve()
 over = probe({"KEYS_DATA_DIR": str(elsewhere)})
 step("data dir honoured", Path(over["data"]) == elsewhere.resolve(), over["data"])
 step("db follows it", Path(over["db"]) == elsewhere.resolve() / "keys.db")
@@ -119,7 +120,7 @@ step("but does not move the bundle", Path(over_frozen["bundle"]) == appdir,
      "shipped assets still ship")
 
 print("5. the search path, live")
-work = Path(tempfile.mkdtemp(prefix="keys-search-"))
+work = Path(tempfile.mkdtemp(prefix="keys-search-")).resolve()
 (work / "presets").mkdir(parents=True)
 (work / "presets" / "mine.json").write_text("{}", "utf-8")
 (work / "presets" / "grand-piano.json").write_text('{"id":"shadowed"}', "utf-8")
@@ -147,7 +148,7 @@ step("yours shadows the shipped one",
 step("a missing asset is None, not an exception", res["missing"])
 
 print("6. the data directory is created, so SQLite does not have to")
-fresh = Path(tempfile.mkdtemp(prefix="keys-fresh-")) / "does" / "not" / "exist"
+fresh = Path(tempfile.mkdtemp(prefix="keys-fresh-")).resolve() / "does" / "not" / "exist"
 made = probe({"KEYS_DATA_DIR": str(fresh)})
 step("created on import", Path(made["data"]).exists(), made["data"])
 
