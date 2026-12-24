@@ -225,6 +225,15 @@
       <button data-more class="btn" id="ghost-score" aria-pressed="true"
               title="Show how many notes in a row you have played right, beside the roll.">Streak</button>
     </span>
+    <!-- The metronome again, because the roll covers the top bar it lives in. Its speed is
+         its own and not the song's: a steady click, with a song or without one. -->
+    <span data-more class="rollbar__loopbars" id="roll-metro-set" role="group" aria-label="Metronome">
+      <button class="btn" id="roll-metro" aria-pressed="false" title="Start or stop the metronome (M).">Metronome</button>
+      <button class="btn" data-metro-by="-5" title="5 slower" aria-label="Metronome 5 slower">&minus;</button>
+      <input type="number" class="rollbar__num" id="roll-metro-bpm" min="30" max="240" step="1" value="80"
+             aria-label="Metronome speed" title="The metronome's own speed, 30 to 240. The song's is Tempo.">
+      <button class="btn" data-metro-by="5" title="5 faster" aria-label="Metronome 5 faster">+</button>
+    </span>
     <label data-more class="field rollbar__knob" title="How far ahead you can see. Nothing to do with the music.">
       <span class="field__label"><span>Speed</span><span class="field__value" id="roll-speed-live">100</span></span>
       <input type="range" id="roll-speed" min="40" max="240" step="5" value="100">
