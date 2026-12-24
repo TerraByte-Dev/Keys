@@ -180,6 +180,46 @@ const piece = (notes, measures) => ({
      `nowQ=${lean.nowQ.toFixed(3)}`);
 }
 
+/* -- 4b. a chord is struck, not clamped ----------------------------------- */
+/* What a fast hand does: fingers leave before the last one lands, and quick notes come
+   down a hair ahead of the gate and are up again by the time it looks. */
+{
+  const down = (g, now, ...on) => g.frame({ on: on.map((m) => [m, 80]), held: now });
+  const run = (g, secs) => { for (let f = 0; f < Math.round(secs * 60); f++) g.advance(1 / 60); };
+  const chord = () => {
+    const g = createGhost(piece([[0, 1, 60, 1], [0, 1, 64, 1], [0, 1, 67, 1], [1, 1, 72, 1]]));
+    g.setTempo(60); g.play(); run(g, 0.1); return g;
+  };
+  const roll = chord();
+  down(roll, [60], 60); run(roll, 0.05); down(roll, [64], 64); run(roll, 0.05); down(roll, [67], 67); run(roll, 0.1);
+  ok('a chord rolled with the fingers lifting is played', roll.nowQ > 0, `nowQ=${roll.nowQ}`);
+
+  const slow = chord();
+  down(slow, [60], 60); run(slow, 0.5); down(slow, [64], 64); run(slow, 0.5); down(slow, [67], 67); run(slow, 0.1);
+  ok('one key at a time, let go in between, is not a chord', near(slow.nowQ, 0), `nowQ=${slow.nowQ}`);
+
+  const hold = chord();
+  down(hold, [60], 60); run(hold, 2); down(hold, [60, 64], 64); run(hold, 2); down(hold, [60, 64, 67], 67); run(hold, 0.1);
+  ok('building it up slowly and holding still works', hold.nowQ > 0, `nowQ=${hold.nowQ}`);
+
+  const quick = createGhost(piece([[0, 0.25, 60, 1], [0.25, 0.25, 62, 1], [0.5, 0.25, 64, 1], [2, 1, 65, 1]]));
+  quick.setTempo(60); quick.play(); run(quick, 0.1);
+  for (const m of [60, 62, 64]) { down(quick, [m], m); down(quick, []); run(quick, 0.15); }     // each a tenth ahead
+  run(quick, 0.6);
+  ok('quick notes struck a little ahead, and already up, count', quick.nowQ > 0.9, `nowQ=${quick.nowQ}`);
+
+  const rep = createGhost(piece([[0, 0.25, 60, 1], [0.25, 0.25, 60, 1], [0.5, 0.25, 60, 1]]));
+  rep.setTempo(60); rep.play(); run(rep, 0.1);
+  down(rep, [60], 60); down(rep, []); run(rep, 1);
+  ok('one tap is still one gate, not three', near(rep.nowQ, 0.25) && rep.waiting, `nowQ=${rep.nowQ}`);
+  down(rep, [60], 60); down(rep, []); down(rep, [60], 60); run(rep, 0.5);
+  ok('...and two taps are two', rep.nowQ > 0.5, `nowQ=${rep.nowQ}`);
+
+  const early = chord();
+  early.pause(); down(early, [60, 64, 67], 60, 64, 67); early.play(); run(early, 0.3);
+  ok('a chord struck before you press Play is not free', near(early.nowQ, 0), `nowQ=${early.nowQ}`);
+}
+
 /* -- 5. waiting means waiting -------------------------------------------- */
 /* There used to be an eight-second escape here, and it was a bug wearing a safety
    jacket: hunting for a chord you cannot play yet takes longer than that, so it fired

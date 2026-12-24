@@ -312,6 +312,20 @@ export function createGhost(payload, opts = {}) {
      version got wrong. */
   const spent = new Set();
 
+  /* Keys struck lately that no gate has used, as the `clock` times they went down. A gate
+     used to want every one of its keys DOWN IN THE SAME FRAME, which is not how a chord is
+     played at speed: the first finger is leaving as the last one lands, and a quick note
+     struck a hair ahead of its gate is already up when the gate looks. Both were notes you
+     had played and the clock stood there asking for them again. So a strike counts for
+     CHORD_S whether or not the key is still down. One strike still opens one gate. */
+  const CHORD_S = 0.4;
+  const struck = new Map();
+  const fresh = (midi) => {
+    const at = struck.get(midi);
+    while (at && at.length && clock - at[0] > CHORD_S) at.shift();
+    return at && at.length ? at : null;
+  };
+
   /* --- keeping score ---------------------------------------------------------
      A key is RIGHT when the piece asks this hand for it about now; EARLY or LATE when it
      asks for it, but not now; WRONG when it does not ask for it at all; and none of those
@@ -486,6 +500,7 @@ export function createGhost(payload, opts = {}) {
     const need = required(gate);
     if (!need.size) return true;               // this hand rests here
     for (const midi of need) {
+      if (fresh(midi)) continue;                // struck just now, down or already up
       if (!held.has(midi)) return false;
       if (spent.has(midi)) return false;        // leaning on it, not playing it
     }
@@ -494,7 +509,12 @@ export function createGhost(payload, opts = {}) {
 
   /* Cash in the notes this gate asked for, so the next one has to be struck afresh. */
   function consume(gate) {
-    for (const midi of required(gate)) spent.add(midi);
+    for (const midi of required(gate)) {
+      const at = fresh(midi);
+      if (at) at.shift();
+      // Struck twice and used once: the key that is down now is the second strike's.
+      if (!at || !at.length) spent.add(midi);
+    }
   }
 
   function arm(index) {
@@ -506,6 +526,7 @@ export function createGhost(payload, opts = {}) {
      happen to be resting on does not clear the gate you just arrived at for free. */
   function spendHeld() {
     spent.clear();
+    struck.clear();
     for (const midi of held) spent.add(midi);
   }
 
@@ -877,7 +898,10 @@ export function createGhost(payload, opts = {}) {
          one field that means "struck" and cannot mean anything else; `off` is the
          field that must never be trusted, because pedal-decay fades ride in it. */
       if (f.on) {
-        for (const ev of f.on) spent.delete(ev[0]);
+        for (const [midi] of f.on) {
+          spent.delete(midi);
+          if (model.playing) struck.set(midi, [...(fresh(midi) || []), clock]);
+        }
         for (const ev of f.on) judge(ev[0]);
       }
 
