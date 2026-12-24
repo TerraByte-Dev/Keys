@@ -588,7 +588,8 @@ for (const b of document.querySelectorAll('#detail [data-detail]')) {
 /* It used to live in Play, four panels deep. Starting and stopping it, and the tempo,
    are things you want wherever you are; its settings are on Practice (right-click). */
 const railMetro = $('#rail-metro');
-railMetro?.addEventListener('click', () => api.post('/api/metronome/toggle').catch((err) => toast(err.message, 'bad')));
+const toggleMetro = () => api.post('/api/metronome/toggle').catch((err) => toast(err.message, 'bad'));
+railMetro?.addEventListener('click', toggleMetro);
 railMetro?.addEventListener('contextmenu', (e) => { e.preventDefault(); location.hash = 'practice'; });
 let railBeat = -1;
 function paintRailMetro(s) {
@@ -606,7 +607,43 @@ function paintRailMetro(s) {
     void railMetro.offsetWidth;
     railMetro.classList.add('is-tick');
   } else if (!m.running) railBeat = -1;
+  // Behind More controls until it is going: what M started must be there to stop.
+  $('#roll-metro-set')?.toggleAttribute('data-more', !m.running);
+  $('#roll-metro')?.classList.toggle('is-on', !!m.running);
+  $('#roll-metro')?.setAttribute('aria-pressed', String(!!m.running));
+  // Left alone while it has focus, or this would take back what you are typing.
+  const box = $('#roll-metro-bpm');
+  if (box && document.activeElement !== box) box.value = String(m.config?.bpm ?? bpm);
 }
+
+/* The same metronome on the roll, where the top bar is covered. */
+$('#roll-metro')?.addEventListener('click', toggleMetro);
+function setMetroBpm(want) {
+  const box = $('#roll-metro-bpm');
+  const was = ctx.status?.metronome?.config?.bpm ?? 80;
+  const n = Math.round(Number(want));
+  const bpm = want !== '' && Number.isFinite(n) ? Math.max(30, Math.min(240, n)) : was;
+  box.value = String(bpm);
+  if (bpm === was) return;
+  // Said here too, so a second press before the next status steps on from this one.
+  if (ctx.status?.metronome?.config) ctx.status.metronome.config.bpm = bpm;
+  api.post('/api/metronome/config', { bpm }).catch((err) => toast(err.message, 'bad'));
+}
+for (const b of document.querySelectorAll('[data-metro-by]')) {
+  b.addEventListener('click', () => setMetroBpm(Number($('#roll-metro-bpm').value) + Number(b.dataset.metroBy)));
+}
+$('#roll-metro-bpm')?.addEventListener('change', (e) => setMetroBpm(e.target.value));
+$('#roll-metro-bpm')?.addEventListener('keydown', (e) => {
+  // Enter leaves the field, which applies it; Esc puts the old number back first. Kept
+  // from the global Esc chain for the same reason as the loop fields.
+  if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); }
+  if (e.key !== 'Escape') return;
+  e.preventDefault();
+  e.stopPropagation();
+  fieldEscAt = performance.now();
+  e.target.value = String(ctx.status?.metronome?.config?.bpm ?? 80);
+  e.target.blur();
+});
 
 /* `layoutKey` is what layout.js saves the arrangement under: the view id on its own
    tab, `page:<id>:<view>` in a page pane, so a page never rearranges the real tab. */

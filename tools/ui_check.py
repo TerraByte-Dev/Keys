@@ -1204,6 +1204,49 @@ def transport_checks(browser, port: int, errs: list[str]) -> list[str]:
     check("a shortcut bound to Space does not fire as well as play/pause",
           on == "Pause" and not any("metronome" in u for u in posts), f"{on}, posts {posts}")
 
+    # -- the metronome, on the screen that covers the top bar ---------------------------
+    def metro() -> dict:
+        m = page.evaluate("async () => (await (await fetch('/api/state')).json()).metronome")
+        return {"on": m["running"], "bpm": m["config"]["bpm"]}
+
+    tempo0 = page.input_value("#ghost-bpm")
+    stir()
+    page.click("#roll-metro")
+    page.wait_for_timeout(1300)
+    lit, m = page.get_attribute("#roll-metro", "aria-pressed"), metro()
+    check("the roll's Metronome button starts it", m["on"] and lit == "true", f"{m}, pressed {lit}")
+    page.fill("#roll-metro-bpm", "93")
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(300)
+    page.click('[data-metro-by="5"]')
+    page.click('[data-metro-by="5"]')
+    page.wait_for_timeout(1300)
+    m, box = metro(), page.input_value("#roll-metro-bpm")
+    check("...its speed is typed or stepped while it runs", m == {"on": True, "bpm": 103} and box == "103", f"{m}, box {box}")
+    check("...and the song's Tempo stays where it was", page.input_value("#ghost-bpm") == tempo0, page.input_value("#ghost-bpm"))
+    page.fill("#roll-metro-bpm", "999")
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(300)
+    top = metro()["bpm"]
+    page.fill("#roll-metro-bpm", "61")
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(400)
+    check("...past the end stops at 240, and Esc keeps the old speed and the roll",
+          top == 240 and metro()["bpm"] == 240 and page.input_value("#roll-metro-bpm") == "240" and read()["roll"],
+          f"{top}, then {metro()['bpm']}")
+    press("m", 1300)
+    m = metro()
+    check("...and M stops it from here", m["on"] is False and page.get_attribute("#roll-metro", "aria-pressed") == "false", str(m))
+    stir()
+    page.click("#roll-more")
+    seen = [page.locator("#roll-metro").is_visible()]
+    for _ in range(2):
+        press("m", 1300)
+        seen.append(page.locator("#roll-metro").is_visible())
+    stir()
+    page.click("#roll-more")
+    check("...and the short bar has it only while it is going", seen == [False, True, False], str(seen))
+
     # Space on a focused button in the drawer, Settings or the tour presses THAT button.
     # A Space taken for play/pause has its keyup cancelled; every other one must not be.
     press("s", 300)
